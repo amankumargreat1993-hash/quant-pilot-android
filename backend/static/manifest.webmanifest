@@ -1,0 +1,10 @@
+{
+  "name": "QUANT PILOT V5.4.0",
+  "short_name": "Quant Pilot",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "description": "Simple livestream monitor with audio capture, native Android screen capture, AI review and persistent visible spreadsheet observations.",
+  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
+}

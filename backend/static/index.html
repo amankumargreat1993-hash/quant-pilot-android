@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/static/style.css">
+<title>QUANT PILOT · Live Monitor</title>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div><div class="eyebrow">ONE STREAM · ONE START / STOP</div><h1>QUANT PILOT</h1><div class="muted">NIFTY & BANKNIFTY · stream + broker workspace</div></div>
+    <div class="pill green" id="serverState">Connecting…</div>
+  </header>
+
+  <section class="card control-card">
+    <h2>Today's livestream</h2>
+    <label for="ytUrl">Paste today's YouTube livestream link</label>
+    <input id="ytUrl" inputmode="url" autocomplete="url" placeholder="https://www.youtube.com/live/VIDEO_ID">
+    <div class="grid2 compact-grid">
+      <div><label for="executionMode">Mode</label><select id="executionMode"><option value="DEMO">Demo · virtual account</option><option value="LIVE">Real account · live data, no API orders</option></select></div>
+      <div><label for="brokerSelect">Broker</label><select id="brokerSelect"><option value="ZERODHA">Zerodha</option><option value="ANGELONE">Angel One</option></select></div>
+      <div><label for="underlying">Market</label><select id="underlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
+    </div>
+    <button id="monitorToggle" class="primary full monitor-button" aria-pressed="false">START MONITORING</button>
+    <div class="monitor-status-grid">
+      <div class="status-tile"><span>Audio</span><b id="monitorAudioState">Off</b></div>
+      <div class="status-tile"><span>Screen / Excel</span><b id="monitorScreenState">Off</b></div>
+      <div class="status-tile"><span>AI</span><b id="monitorAiState">Checking…</b></div>
+    </div>
+    <p class="hint" id="monitorMessage">Paste the stream URL, choose mode and broker, then tap Start Monitoring.</p>
+    <div id="playerWrap" class="player-wrap hidden"><iframe id="player" title="YouTube livestream" allow="autoplay; encrypted-media; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+    <div class="rowline"><span class="pill" id="streamState">No stream loaded</span><span class="pill" id="modePill">DEMO · VIRTUAL MONEY</span></div>
+    <div class="hint" id="captureCounters">No audio or video data captured yet.</div>
+  </section>
+
+  <section class="card frame-card" aria-live="polite">
+    <div class="section-head"><h2>Latest captured screen frame</h2><span class="pill" id="frameCaptureBadge">WAITING</span></div>
+    <div class="latest-frame-stage">
+      <img id="latestCapturedFrame" class="latest-frame-image hidden" alt="Most recent screen image received from the native Android capture service">
+      <div id="latestFramePlaceholder" class="latest-frame-placeholder">No frame received yet.<br><span>Start the QUANT PILOT Capture companion and approve Android screen sharing.</span></div>
+    </div>
+    <p class="hint" id="latestFrameMeta">This preview updates when the native companion uploads a frame to the local Termux backend. It does not display a sample image.</p>
+  </section>
+
+  <section class="card decision-card">
+    <div class="section-head"><h2>Latest AI decision</h2><span id="decisionBadge" class="pill">WAITING</span></div>
+    <div id="monitorResult" class="decision-empty">No signal assessed yet. The engine should return WAIT or NO_TRADE whenever information is missing, contradictory or stale.</div>
+    <div id="aiPanel" class="parsed hidden" aria-live="polite"></div>
+    <div id="aiStatus" class="hint">Checking Gemini Live configuration…</div>
+  </section>
+
+  <section class="card">
+    <div class="section-head"><h2>What the presenter said</h2></div>
+    <pre id="liveTranscript" class="transcript-box">Transcript will appear after audio arrives.</pre>
+  </section>
+
+  <section class="card">
+    <div class="section-head"><h2>Presenter's Excel / trade log</h2><a id="sheetCsv" class="link" href="/api/stream/sheets.csv">Export log CSV</a></div>
+    <div id="sheetStatus" class="hint">No visible spreadsheet captured yet. The engine remembers observed headers and readable rows for later sessions.</div>
+    <div id="sheetTable" class="table-scroll"></div>
+    <p class="hint warn">Only visible, legible cells can be copied. Hidden rows, formulas not displayed on screen and workbook formatting cannot be recovered. Review uncertain cells before relying on them.</p>
+  </section>
+
+  <section class="card" id="brokerWorkspace">
+    <div class="section-head"><h2>Broker connection</h2><span class="pill" id="brokerState">Not connected</span></div>
+    <p class="hint" id="modeHelp">Demo uses virtual money. Connect either broker to use its live option contracts and quotes.</p>
+    <div class="notice" id="liveNotice"><b>REAL ACCOUNT:</b> orders stay off until <code>LIVE_ORDERS_ENABLED=true</code> in Termux <code>.env</code>. A protective SL-M is sent with each buy. Kill switch stops new orders immediately. Brokers still reject API orders from an unregistered IP.</div>
+    <div id="zerodhaPanel"><p class="hint">Zerodha: set KITE_API_KEY and KITE_API_SECRET in backend/.env, then tap Connect. Your API secret stays in Termux, not in this app.</p><button id="kiteLogin" class="primary full">Connect Zerodha</button></div>
+    <div id="angelPanel" class="hidden">
+      <p class="hint">Angel One SmartAPI: enter credentials only on your phone. They are sent to the local Termux backend.</p>
+      <label for="angelClientCode">Angel One client code</label><input id="angelClientCode" autocomplete="off" placeholder="Client code">
+      <label for="angelPin">Trading PIN</label><input id="angelPin" type="password" autocomplete="off" placeholder="Trading PIN">
+      <label for="angelTotp">Current 6-digit authenticator code</label><input id="angelTotp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6-digit TOTP">
+      <button id="angelLogin" class="primary full">Connect Angel One</button><button id="angelLogout" class="secondary full">Disconnect Angel One</button>
+    </div>
+    <div class="rowline"><button id="refreshStatus" class="secondary">Refresh broker status</button><button id="refreshRealAccount" class="secondary">Refresh real account</button></div>
+    <div id="realAccountSummary" class="hint">Real account details appear here after connecting the selected broker and choosing REAL ACCOUNT mode.</div>
+    <p class="hint">Never share API secrets, PIN, TOTP seed or access tokens in chat. Zerodha and Angel One require their own developer/API setup.</p>
+  </section>
+
+  <section class="card" id="contractWorkspace">
+    <h2>Option contract and quote</h2>
+    <p class="hint">Choose NIFTY or BANKNIFTY, then load the broker's current contracts. You must be connected to get live quotes.</p>
+    <button id="loadOptions" class="primary full">1 · Load option contracts</button>
+    <label for="expirySelect">Expiry</label><select id="expirySelect" disabled><option>Load contracts first</option></select>
+    <label for="contract">Option contract</label><select id="contract" disabled><option>Load contracts first</option></select>
+    <div class="rowline"><button id="refreshLtp" class="secondary" disabled>Refresh live LTP</button><button id="subscribe" class="secondary" disabled>Subscribe (Zerodha)</button></div>
+    <pre id="quoteBox" class="transcript-box">No option contract selected yet.</pre>
+  </section>
+
+  <section class="card" id="tradeWorkspace">
+    <h2>Trade workspace</h2>
+    <p class="hint">DEMO: simulated long CE/PE only. REAL ACCOUNT: a manual limit buy plus broker SL-M, only if the backend is armed. Auto-execute needs <code>AUTO_EXECUTE=true</code> and the phone in REAL mode.</p>
+    <div class="grid2 compact-grid">
+      <div><label for="manualSymbol">Manual contract (optional demo)</label><input id="manualSymbol" placeholder="e.g. NIFTY DEMO 24000 CE"></div>
+      <div><label for="manualExpiry">Expiry</label><input id="manualExpiry" placeholder="YYYY-MM-DD or DEMO"></div>
+      <div><label for="manualStrike">Strike</label><input id="manualStrike" type="number" min="1" placeholder="24000"></div>
+      <div><label for="manualType">Option type</label><select id="manualType"><option>CE</option><option>PE</option></select></div>
+      <div><label for="manualLotSize">Units per lot (manual demo only)</label><input id="manualLotSize" type="number" min="1" placeholder="e.g. 25"></div>
+      <div><label for="lots">Lots</label><input id="lots" type="number" min="1" step="1" value="1"></div>
+      <div><label for="manualLtp">Entry premium</label><input id="manualLtp" type="number" min="0.05" step="0.05" placeholder="Use live LTP or manual demo"></div>
+      <div><label for="sl">Stop-loss premium</label><input id="sl" type="number" min="0.05" step="0.05" placeholder="Required"></div>
+      <div><label for="target">Target premium</label><input id="target" type="number" min="0.05" step="0.05" placeholder="Required"></div>
+      <div><label for="costs">Estimated total costs (₹)</label><input id="costs" type="number" min="0" step="1" value="0"></div>
+    </div>
+    <label for="reason">Trade notes (optional)</label><textarea id="reason" rows="2" placeholder="Why this setup? Keep a record."></textarea>
+    <div id="riskCalc" class="notice">Select a broker contract or enter a manual demo contract, then enter entry, SL and target.</div>
+    <button id="openPaper" class="primary full">Open DEMO paper position</button>
+    <div id="liveControls" class="hidden">
+      <div id="liveLockState" class="notice">Checking whether live orders are armed…</div>
+      <label class="hint"><input id="protectiveConfirm" type="checkbox"> I confirm a protective stop-loss must be sent with this buy.</label>
+      <label class="hint"><input id="mirrorBoth" type="checkbox"> Also send the same signal to the other broker.</label>
+      <button id="openLive" class="secondary full" disabled>REAL API ORDERS LOCKED</button>
+      <div class="rowline"><button id="killSwitch" class="danger" type="button">Kill switch</button><button id="resumeTrading" class="secondary" type="button">Resume orders</button></div>
+    </div>
+    <p id="orderMessage" class="hint" aria-live="polite">No trade action taken.</p>
+  </section>
+
+  <section class="card" id="demoAccountWorkspace">
+    <div class="section-head"><h2>Demo account</h2><button id="refreshAccount" class="tiny secondary">Refresh</button></div>
+    <div class="stats grid3">
+      <div class="stat"><span>Virtual capital / balance</span><strong id="capital">₹1,00,000</strong></div>
+      <div class="stat"><span>Realised P&amp;L</span><strong id="realised">₹0</strong></div>
+      <div class="stat"><span>Open P&amp;L</span><strong id="unrealised">₹0</strong></div>
+    </div>
+    <div class="section-head"><h2>Open demo positions</h2></div>
+    <div id="positions" class="hint">No demo positions.</div>
+    <div class="section-head"><h2>Trade journal</h2><a href="/api/export.csv" class="link">Export trades CSV</a></div>
+    <div id="journal" class="hint">No completed demo trades.</div>
+    <button id="resetDemo" class="danger full">Reset demo journal and capital</button>
+  </section>
+
+  <!-- Hidden compatibility controls for microphone/screenshot/OCR legacy modules. -->
+  <div id="legacyControls" class="hidden" aria-hidden="true">
+    <button id="loadStream"></button><button id="openYoutube"></button>
+    <span id="listenState"></span><button id="startListen"></button><button id="stopListen"></button>
+    <span id="screenState"></span><button id="startScreen"></button><button id="stopScreen"></button>
+    <video id="screenPreview"></video><span id="ocrState"></span><input id="screenshot" type="file">
+    <textarea id="transcript"></textarea><textarea id="screenOcr"></textarea>
+    <button id="parseSignal"></button><button id="analyzeNow"></button><button id="clearTranscript"></button><div id="parsed"></div>
+  </div>
+  <footer>QUANT PILOT V5.5.0 · Phone capture is about 5 JPEG frames/second (max side 1920). Structured AI review is about every 8 seconds. DEMO is paper only. REAL orders require LIVE_ORDERS_ENABLED in backend/.env, a connected broker, and a registered static IP. Confidence is reading confidence, not a promise of profit.</footer>
+</div>
+<script src="/static/app.js?v=550"></script>
+<script src="/static/live-monitor.js?v=550"></script>
+<script src="/static/capture-preview.js?v=540"></script>
+</body></html>

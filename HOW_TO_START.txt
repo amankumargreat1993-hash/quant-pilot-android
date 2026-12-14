@@ -1,0 +1,11 @@
+QUANT PILOT V5.5.0 — start on the phone
+
+1. Copy this project into Termux. In backend/ copy .env.example to .env and fill GEMINI_API_KEY, Kite keys, and ANGEL_API_KEY.
+2. Leave LIVE_ORDERS_ENABLED=false until a paper session looks right. Then set LIVE_ORDERS_ENABLED=true. Set AUTO_EXECUTE=true only if you want the AI path to send orders without tapping the button. Set MIRROR_BOTH_BROKERS=true to hit both brokers. Set AUTO_LOTS and MAX_RISK_PER_TRADE before that.
+3. pip install -r backend/requirements.txt && bash backend/start.sh
+4. Push this repo to GitHub. Actions → Build QUANT PILOT Capture APK → download QUANT_PILOT_V5_5_0_CAPTURE_DEBUG_APK → install the debug APK (allow unknown sources).
+5. Open the APK, paste one YouTube live/share URL, pick DEMO first, tap START MONITORING, approve the full screen, play the stream on the speaker.
+6. Chrome → http://127.0.0.1:8000 for the dashboard. Kill switch is on that page.
+7. Register a static IP with Zerodha and Angel One before expecting API orders to be accepted. A normal phone IP will be rejected.
+
+Orders are long options only (buy CE/PE) with SL below entry and entry below target. Confidence under 90 never auto-executes. Same contract is cooled down for 120 seconds.
