@@ -53,22 +53,17 @@ class StreamIngestHelpersTest(unittest.TestCase):
         result = ffmpeg_headers({"User-Agent": "TestAgent", "X-Bad": "bad\r\nInjected: yes"})
         self.assertEqual(result, "User-Agent: TestAgent\r\n")
 
-    def test_installed_backend_enforces_advisory_only_direct_source(self):
+    def test_installed_backend_routes_direct_source_by_mode_and_locks_real(self):
         main_file = BACKEND / "main.py"
         if not main_file.exists():
             self.skipTest("Run after applying the patch to the QUANT PILOT checkout.")
         source = main_file.read_text(encoding="utf-8")
         self.assertIn('capture_source: str = Field(default="ANDROID_SCREEN"', source)
-        self.assertIn('if direct_stream:', source)
-        self.assertIn('advisory-only; automated orders are disabled for this source', source)
-        skip_marker = 'execution = {"skipped": "YouTube direct-stream ingest is advisory-only; automated orders are disabled for this source"}'
-        skip_at = source.index(skip_marker)
-        guard_at = source.rfind("if direct_stream:", 0, skip_at)
-        guard_end = source.index("return {", skip_at)
-        guard = source[guard_at:guard_end]
-        self.assertGreaterEqual(guard_at, 0)
-        self.assertIn("elif not asset_match:", guard)
-        self.assertIn("else:\n            execution = maybe_auto_execute", guard)
+        self.assertIn('REAL_EXECUTION_RELEASED = False', source)
+        self.assertIn('if direct_stream and not asset_match:', source)
+        self.assertIn('if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":', source)
+        self.assertIn('execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)', source)
+        self.assertIn('REAL mode is read-only; live automated execution is hard-locked in this release.', source)
         self.assertIn('if not asset_match:\n            decision = "NO_TRADE"', source)
 
 

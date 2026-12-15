@@ -18,7 +18,7 @@
     <label for="ytUrl">Paste today's YouTube livestream link</label>
     <input id="ytUrl" inputmode="url" autocomplete="url" placeholder="https://www.youtube.com/live/VIDEO_ID">
     <div class="grid2 compact-grid">
-      <div><label for="executionMode">Mode</label><select id="executionMode"><option value="DEMO">Demo · virtual account</option><option value="LIVE">Real account · live data, no API orders</option></select></div>
+      <div><label for="executionMode">Mode</label><select id="executionMode"><option value="DEMO">Demo · virtual account</option><option value="LIVE">Real account · read-only (orders locked)</option></select></div>
       <div><label for="brokerSelect">Broker</label><select id="brokerSelect"><option value="ZERODHA">Zerodha</option><option value="ANGELONE">Angel One</option></select></div>
       <div><label for="underlying">Market</label><select id="underlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
     </div>
@@ -65,7 +65,7 @@
   <section class="card" id="brokerWorkspace">
     <div class="section-head"><h2>Broker connection</h2><span class="pill" id="brokerState">Not connected</span></div>
     <p class="hint" id="modeHelp">Demo uses virtual money. Connect either broker to use its live option contracts and quotes.</p>
-    <div class="notice" id="liveNotice"><b>REAL ACCOUNT:</b> orders stay off until <code>LIVE_ORDERS_ENABLED=true</code> in Termux <code>.env</code>. A protective SL-M is sent with each buy. Kill switch stops new orders immediately. Brokers still reject API orders from an unregistered IP.</div>
+    <div class="notice" id="liveNotice"><b>REAL ACCOUNT:</b> read-only in this release. Live order placement is hard-locked until entry-fill confirmation, protective-exit management, static-IP whitelisting and broker compliance checks are complete. Do not enable live-order environment flags.</div>
     <div id="zerodhaPanel"><p class="hint">Zerodha: set KITE_API_KEY and KITE_API_SECRET in backend/.env, then tap Connect. Your API secret stays in Termux, not in this app.</p><button id="kiteLogin" class="primary full">Connect Zerodha</button></div>
     <div id="angelPanel" class="hidden">
       <p class="hint">Angel One SmartAPI: enter credentials only on your phone. They are sent to the local Termux backend.</p>
@@ -91,7 +91,7 @@
 
   <section class="card" id="tradeWorkspace">
     <h2>Trade workspace</h2>
-    <p class="hint">DEMO: simulated long CE/PE only. REAL ACCOUNT: a manual limit buy plus broker SL-M, only if the backend is armed. Auto-execute needs <code>AUTO_EXECUTE=true</code> and the phone in REAL mode.</p>
+    <p class="hint">DEMO: simulated long CE/PE only. REAL ACCOUNT is read-only in this release. Demo mode can open simulated positions automatically from validated direct-stream calls when a broker quote is available. Real order placement remains locked.</p>
     <div class="grid2 compact-grid">
       <div><label for="manualSymbol">Manual contract (optional demo)</label><input id="manualSymbol" placeholder="e.g. NIFTY DEMO 24000 CE"></div>
       <div><label for="manualExpiry">Expiry</label><input id="manualExpiry" placeholder="YYYY-MM-DD or DEMO"></div>
@@ -140,9 +140,10 @@
     <textarea id="transcript"></textarea><textarea id="screenOcr"></textarea>
     <button id="parseSignal"></button><button id="analyzeNow"></button><button id="clearTranscript"></button><div id="parsed"></div>
   </div>
-  <footer>QUANT PILOT V5.5.0 · Phone capture is about 5 JPEG frames/second (max side 1920). Structured AI review is about every 8 seconds. DEMO is paper only. REAL orders require LIVE_ORDERS_ENABLED in backend/.env, a connected broker, and a registered static IP. Confidence is reading confidence, not a promise of profit.</footer>
+  <footer>QUANT PILOT V5.5.0 · Phone capture is about 5 JPEG frames/second (max side 1920). Structured AI review is about every 8 seconds. DEMO is paper only. REAL order placement is hard-locked in this release; fill-aware protective exits and broker compliance checks are pending. Confidence is reading confidence, not a promise of profit.</footer>
 </div>
 <script src="/static/app.js?v=550"></script>
 <script src="/static/live-monitor.js?v=550"></script>
 <script src="/static/capture-preview.js?v=540"></script>
+<script src="/static/stream-results.js?v=1"></script>
 </body></html>

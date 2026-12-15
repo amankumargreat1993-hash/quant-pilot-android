@@ -123,7 +123,8 @@ if kill -0 "$PID" 2>/dev/null; then
   echo ""
   echo "QUANT PILOT direct livestream ingest started."
   echo "PID: $PID"
-  echo "Source asset: $SOURCE_ASSET | App underlying: $UNDERLYING | Mode: DEMO"
+  echo "Source asset: $SOURCE_ASSET | App underlying: $UNDERLYING"
+  echo "Execution mode: choose in dashboard (Demo paper auto; Real read-only/locked)."
   if [[ "$SOURCE_ASSET" != "$UNDERLYING" ]]; then
     echo "ASSET MISMATCH: structured reviewer is hard-gated to NO_TRADE."
   fi

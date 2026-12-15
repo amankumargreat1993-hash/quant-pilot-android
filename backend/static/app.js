@@ -5,6 +5,13 @@ let screenStream=null, screenTimer=null, screenFrameData=null, screenFrameCount=
 const money = n => '₹' + Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
 const currentBroker = () => $('brokerSelect').value;
 const executionMode = () => $('executionMode').value;
+async function saveExecutionSettings(){
+  try{const r=await api('/api/execution/settings',{method:'POST',body:JSON.stringify({mode:executionMode(),broker:currentBroker()})});return r;}
+  catch(e){setText('modeHelp','Could not save execution mode: '+e.message);return null;}
+}
+async function syncExecutionSettings(){
+  try{const r=await api('/api/execution/settings');if(r.mode)$('executionMode').value=r.mode;if(r.broker)$('brokerSelect').value=r.broker;}catch{}
+}
 async function api(path, opts={}) {
   const r=await fetch(path,{headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts});
   const j=await r.json().catch(()=>({detail:r.statusText}));
@@ -172,8 +179,8 @@ function renderParsed(){
   calcRisk();
 }
 
-$('brokerSelect').onchange=()=>{selected=null;contracts=[];latestLtp=null;$('contract').innerHTML='<option value="">Load contracts after connecting</option>';$('contract').disabled=true;latestLtpAt=0;renderBrokerMode();refreshStatus();};
-$('executionMode').onchange=()=>{renderBrokerMode();calcRisk();};
+$('brokerSelect').onchange=()=>{selected=null;contracts=[];latestLtp=null;$('contract').innerHTML='<option value="">Load contracts after connecting</option>';$('contract').disabled=true;latestLtpAt=0;renderBrokerMode();refreshStatus();saveExecutionSettings();};
+$('executionMode').onchange=()=>{renderBrokerMode();calcRisk();saveExecutionSettings();};
 let liveOrdersEnabled=false;
 function renderBrokerMode(){
   const b=currentBroker(),real=executionMode()==='LIVE';
@@ -188,13 +195,13 @@ function renderBrokerMode(){
   $('openLive').textContent=armed?'Send REAL limit buy + protective SL':'REAL API ORDERS LOCKED';
   setText('modePill',real?`REAL ACCOUNT · ${b} · ${armed?'ORDERS ARMED':'ORDERS LOCKED'}`:'DEMO · VIRTUAL MONEY');
   setText('modeHelp',real
-    ?(armed?'Live orders are armed. Each buy also sends a broker SL-M. Use the kill switch to stop new orders.':'REAL ACCOUNT is connected for quotes and positions. Set LIVE_ORDERS_ENABLED=true in backend/.env and restart Termux to arm orders.')
+    ?(armed?'Live orders are armed. Each buy also sends a broker SL-M. Use the kill switch to stop new orders.':'REAL ACCOUNT is read-only in this release. Environment flags cannot unlock the live-order path.')
     :'DEMO mode uses virtual capital and simulated positions. No broker order is sent.');
   setText('liveLockState',armed
     ?'Orders are armed. Limit must be within 2% of live LTP. Estimated SL loss cannot exceed MAX_RISK_PER_TRADE. Static IP must be registered with the broker.'
-    :'Orders are locked. Demo and read-only quotes still work. Arm with LIVE_ORDERS_ENABLED=true, or press Resume only after that flag is set.');
+    :'REAL orders are hard-locked in code. Demo paper execution remains available; do not change live-order flags.');
   setText('liveNotice',real
-    ?(armed?'REAL ACCOUNT armed. A wrong signal can lose real money up to your risk cap.':'REAL ACCOUNT locked. No API order will be sent until the backend flag is on and the kill switch is clear.')
+    ?(armed?'REAL ACCOUNT armed. A wrong signal can lose real money up to your risk cap.':'REAL ACCOUNT is read-only. Live order placement is blocked in code until the protective-exit manager and broker checks are complete.')
     :'Switch to REAL ACCOUNT only after the broker is connected and you accept the risk cap.');
   if(real) refreshRealAccount();
 }
@@ -323,4 +330,4 @@ $('killSwitch').onclick=async()=>{try{await api('/api/live/kill',{method:'POST'}
 $('resumeTrading').onclick=async()=>{try{await api('/api/live/resume',{method:'POST'});await refreshStatus();setText('orderMessage','Kill switch cleared. Orders still need LIVE_ORDERS_ENABLED=true.');}catch(e){alert(e.message);}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&listenerWanted&&'wakeLock' in navigator){try{wakeLock=await navigator.wakeLock.request('screen');}catch{}}});
-renderBrokerMode();refreshStatus();refreshAccount();setInterval(refreshAccount,5000);setInterval(()=>{if(selected)pollLtp();},5000);
+syncExecutionSettings().finally(()=>{renderBrokerMode();refreshStatus();});refreshAccount();setInterval(refreshAccount,5000);setInterval(()=>{if(selected)pollLtp();},5000);

@@ -4,7 +4,7 @@
 Uses yt-dlp to resolve the current live HLS/DASH media URLs, FFmpeg to decode
 video to JPEG and audio to 16 kHz mono PCM, then feeds the existing local
 capture and Gemini Live endpoints. No Android MediaProjection or microphone is
-used. This process is advisory-only and always reports DEMO mode to the API.
+used. This process never submits broker orders. The backend may open a simulated Demo paper position after validation; Real mode remains locked.
 """
 from __future__ import annotations
 
@@ -476,13 +476,12 @@ class StreamIngest:
                 response = await self.http.post(self.api_base + "/api/analyze-stream", json=body, timeout=55)
                 response.raise_for_status()
                 result = response.json()
-                # Defense in depth: direct stream is always advisory-only, even for matching assets.
-                result["execution_allowed"] = False
-                result["auto_execution"] = {
-                    "skipped": "YouTube direct-stream ingest is advisory-only; no automated order can be triggered"
-                }
+                # The backend is the sole execution authority. Preserve its Demo result;
+                # keep a second asset-mismatch guard in the ingest client.
                 if not source_asset_matches(self.args.source_asset, self.args.underlying):
                     result["decision"] = "NO_TRADE"
+                    result["execution_allowed"] = False
+                    result["auto_execution"] = {"skipped": "Source asset mismatch: NO_TRADE enforced by the ingest client."}
                 result["source_asset"] = self.args.source_asset
                 result["capture_source"] = "YOUTUBE_DIRECT_STREAM"
                 result["asset_match"] = source_asset_matches(self.args.source_asset, self.args.underlying)
@@ -634,7 +633,7 @@ async def async_main() -> int:
             signal.signal(sig, lambda *_: ingest.request_stop())
     try:
         LOG.info("QUANT PILOT direct stream ingest starting. No phone screen or microphone capture is used.")
-        LOG.info("Dashboard/backend: %s | source asset: %s | app underlying: %s | DEMO mode", args.api_base, args.source_asset, args.underlying)
+        LOG.info("Dashboard/backend: %s | source asset: %s | app underlying: %s | execution mode is selected in the dashboard", args.api_base, args.source_asset, args.underlying)
         await ingest.run()
         LOG.info("Stream ingest stopped cleanly.")
         return 0
