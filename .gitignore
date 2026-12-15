@@ -17,3 +17,5 @@ local.properties
 *.keystore
 # local logs
 *.log
+backend/.stream_ingest.pid
+backend/.stream_ingest.log
