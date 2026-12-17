@@ -88,7 +88,7 @@ if [[ "$COMPANION_ONLINE" == "yes" ]]; then
   if [[ "$ACTIVE_SOURCE" == "STREAM_INGEST" ]]; then
     echo "A direct stream process may already be active or its final heartbeat has not expired yet."
   else
-    echo "Stop screen capture in the QUANT PILOT Capture APK first."
+    echo "A legacy capture companion heartbeat is active. Stop that old companion; V5.7.0 uses direct yt-dlp + FFmpeg ingest."
   fi
   echo "Wait until companion_online becomes false, then start direct ingest again."
   echo "This prevents multiple sources overwriting the same latest-frame preview."

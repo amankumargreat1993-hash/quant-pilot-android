@@ -9,16 +9,43 @@
 <body>
 <div class="wrap">
   <header class="top">
-    <div><div class="eyebrow">ONE STREAM · ONE START / STOP</div><h1>QUANT PILOT</h1><div class="muted">NIFTY & BANKNIFTY · stream + broker workspace</div></div>
+    <div><div class="eyebrow">50 SAVED CHANNELS · UP TO 8 ISOLATED ACTIVE SESSIONS</div><h1>QUANT PILOT</h1><div class="muted">NIFTY · BANKNIFTY · XAUUSD · BTCUSD · stream + broker workspace</div></div>
     <div class="pill green" id="serverState">Connecting…</div>
   </header>
 
-  <section class="card control-card">
+  <section class="card multi-stream-card" id="multiStreamWorkspace">
+    <div class="section-head"><div><h2>Multi-channel live monitor</h2><div class="hint">Up to 50 saved channels · separate audio, video, AI and session state</div></div><span class="pill" id="multiStreamCount">0 / 50</span></div>
+    <div class="grid2 compact-grid">
+      <div><label for="multiMarket">Channel category</label><select id="multiMarket"><option value="NSE_OPTIONS">NIFTY / BANKNIFTY options</option><option value="MT5">MetaTrader 5 · IC Markets</option></select></div>
+      <div><label for="multiChannel">Select channel</label><select id="multiChannel"><option value="">Loading channel list…</option></select></div>
+      <div class="multi-full"><label for="multiUrl">YouTube channel / live URL</label><input id="multiUrl" inputmode="url" placeholder="https://www.youtube.com/@channel/live"></div>
+      <div id="multiUnderlyingWrap"><label for="multiUnderlying">NSE underlying</label><select id="multiUnderlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
+      <div id="multiMt5SymbolWrap" class="hidden"><label for="multiMt5Symbol">IC Markets MT5 symbol (exact Market Watch name)</label><input id="multiMt5Symbol" value="XAUUSD" placeholder="e.g. XAUUSD"></div>
+      <div><label for="multiActiveLimit">Maximum simultaneous streams (1–8)</label><input id="multiActiveLimit" type="number" min="1" max="8" value="4"></div>
+    </div>
+    <div class="rowline multi-actions"><button id="multiStart" class="primary">Start selected channel</button><button id="multiStop" class="secondary">Stop selected</button><button id="multiStopAll" class="danger">Stop all</button></div>
+    <p class="hint" id="multiMessage">Select a channel and start it. Channels with a verified live URL are prefilled; add the exact current livestream URL when needed.</p>
+    <div class="notice multi-notice"><b>Performance note:</b> You can save up to 50 channel entries, but only 8 workers may run at once. The default simultaneous limit is 4. Each active stream uses YouTube resolution, FFmpeg, network bandwidth and a separate Gemini Live session. Raise the limit gradually after measuring the phone and API usage.</div>
+    <details class="multi-add"><summary>Add / edit a channel (you can add more tomorrow)</summary>
+      <label for="newChannelName">Channel name</label><input id="newChannelName" maxlength="100" placeholder="YouTube channel name">
+      <label for="newChannelCategories">Market category</label><select id="newChannelCategories"><option value="NSE_OPTIONS">NIFTY / BANKNIFTY options only</option><option value="MT5">MT5 only</option><option value="BOTH">Both markets (same URL in both dropdowns)</option></select>
+      <label for="newChannelUrl">Channel or live URL (optional until verified)</label><input id="newChannelUrl" inputmode="url" placeholder="https://www.youtube.com/@channel/live">
+      <div class="grid2 compact-grid"><div><label for="newChannelUnderlying">Default NSE underlying</label><select id="newChannelUnderlying"><option>NIFTY</option><option>BANKNIFTY</option></select></div><div><label for="newChannelMt5">Default IC Markets MT5 symbol</label><input id="newChannelMt5" value="XAUUSD"></div></div>
+      <button id="saveChannel" class="secondary full">Save channel to catalogue</button>
+    </details>
+    <div class="section-head multi-list-head"><h3>Channel status board</h3><span class="pill" id="multiActiveCount">0 active</span></div>
+    <div id="multiStreamList" class="multi-stream-list"><div class="hint">Loading saved channels and stream state…</div></div>
+    <div class="section-head multi-list-head"><h3>IC Markets MT5 signal approval queue</h3><span class="pill" id="mt5BridgeState">Bridge not connected</span></div>
+    <div class="hint" id="mt5BridgeNote">MT5 Expert Advisors must run in a desktop MT5 terminal or Windows VPS. Your Android MT5 app can monitor the account but cannot host the EA.</div>
+    <div id="mt5SignalQueue" class="mt5-queue"><div class="hint">No validated presenter instructions queued.</div></div>
+  </section>
+
+  <section class="card control-card hidden" aria-hidden="true">
     <h2>Today's livestream</h2>
     <label for="ytUrl">Paste today's YouTube livestream link</label>
     <input id="ytUrl" inputmode="url" autocomplete="url" placeholder="https://www.youtube.com/live/VIDEO_ID">
     <div class="grid2 compact-grid">
-      <div><label for="executionMode">Mode</label><select id="executionMode"><option value="DEMO">Demo · virtual account</option><option value="LIVE">Real account · read-only (orders locked)</option></select></div>
+      <div><label for="executionMode">Execution mode</label><select id="executionMode"><option value="DEMO">DEMO · paper trading only</option></select></div>
       <div><label for="brokerSelect">Broker</label><select id="brokerSelect"><option value="ZERODHA">Zerodha</option><option value="ANGELONE">Angel One</option></select></div>
       <div><label for="underlying">Market</label><select id="underlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
     </div>
@@ -34,13 +61,13 @@
     <div class="hint" id="captureCounters">No audio or video data captured yet.</div>
   </section>
 
-  <section class="card frame-card" aria-live="polite">
+  <section class="card frame-card hidden" aria-hidden="true" aria-live="polite">
     <div class="section-head"><h2>Latest captured screen frame</h2><span class="pill" id="frameCaptureBadge">WAITING</span></div>
     <div class="latest-frame-stage">
-      <img id="latestCapturedFrame" class="latest-frame-image hidden" alt="Most recent screen image received from the native Android capture service">
-      <div id="latestFramePlaceholder" class="latest-frame-placeholder">No frame received yet.<br><span>Start the QUANT PILOT Capture companion and approve Android screen sharing.</span></div>
+      <img id="latestCapturedFrame" class="latest-frame-image hidden" alt="Most recent video frame received from the direct YouTube stream ingest worker">
+      <div id="latestFramePlaceholder" class="latest-frame-placeholder">No frame received yet.<br><span>Start a direct YouTube stream worker from the multi-channel monitor.</span></div>
     </div>
-    <p class="hint" id="latestFrameMeta">This preview updates when the native companion uploads a frame to the local Termux backend. It does not display a sample image.</p>
+    <p class="hint" id="latestFrameMeta">This preview updates from yt-dlp + FFmpeg stream ingest in Termux. The phone does not capture its own screen.</p>
   </section>
 
   <section class="card decision-card">
@@ -51,8 +78,13 @@
   </section>
 
   <section class="card">
-    <div class="section-head"><h2>What the presenter said</h2></div>
-    <pre id="liveTranscript" class="transcript-box">Transcript will appear after audio arrives.</pre>
+    <div class="section-head"><h2>What the presenter said</h2><span class="pill">Direct YouTube audio</span></div>
+    <pre id="liveTranscript" class="transcript-box">Transcript will appear after the Termux stream worker receives audio.</pre>
+  </section>
+
+  <section class="card">
+    <div class="section-head"><h2>Presenter instruction ledger</h2><span class="pill" id="presenterInstructionCount">0 instructions</span></div>
+    <div id="presenterInstructionList" class="instruction-list"><div class="hint">Explicit presenter commands, validation results and Demo actions will appear here. AI REVIEW_SIGNAL alone cannot authorize a trade.</div></div>
   </section>
 
   <section class="card">
@@ -140,10 +172,11 @@
     <textarea id="transcript"></textarea><textarea id="screenOcr"></textarea>
     <button id="parseSignal"></button><button id="analyzeNow"></button><button id="clearTranscript"></button><div id="parsed"></div>
   </div>
-  <footer>QUANT PILOT V5.5.0 · Phone capture is about 5 JPEG frames/second (max side 1920). Structured AI review is about every 8 seconds. DEMO is paper only. REAL order placement is hard-locked in this release; fill-aware protective exits and broker compliance checks are pending. Confidence is reading confidence, not a promise of profit.</footer>
+  <footer>QUANT PILOT V5.7.0 · Up to 50 saved YouTube channels; default 4 simultaneous Termux workers (device, network and Gemini limits apply). The phone is a remote dashboard/controller; YouTube audio/video is ingested directly by yt-dlp + FFmpeg in Termux. DEMO paper trading only. Real-money execution is unavailable and hard-locked. Confidence is transcription/extraction confidence, not a promise of profit.</footer>
 </div>
-<script src="/static/app.js?v=550"></script>
-<script src="/static/live-monitor.js?v=550"></script>
-<script src="/static/capture-preview.js?v=540"></script>
-<script src="/static/stream-results.js?v=1"></script>
+<script src="/static/app.js?v=570"></script>
+<script src="/static/live-monitor.js?v=570"></script>
+<script src="/static/capture-preview.js?v=570"></script>
+<script src="/static/stream-results.js?v=570"></script>
+<script src="/static/multi-streams.js?v=570"></script>
 </body></html>

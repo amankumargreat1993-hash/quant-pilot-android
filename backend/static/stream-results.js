@@ -60,6 +60,53 @@
     if ($('aiStatus')) $('aiStatus').textContent = `${review.model || 'Gemini'} · direct Termux stream · ${placed.length ? 'paper execution recorded' : 'review saved'}. REAL execution remains locked in this build.`;
   }
 
+  let presenterBusy = false;
+  let presenterSessionId = '';
+
+  function renderPresenterInstructions(rows) {
+    const host = $('presenterInstructionList');
+    if (!host) return;
+    host.replaceChildren();
+    const list = Array.isArray(rows) ? rows : [];
+    if ($('presenterInstructionCount')) $('presenterInstructionCount').textContent = `${list.length} instructions`;
+    if (!list.length) {
+      host.appendChild(node('p', 'hint', 'No presenter commands recorded yet. The stream may still be resolving or transcribing.'));
+      return;
+    }
+    for (const item of list.slice(0, 15)) {
+      const card = node('article', 'instruction-item', '');
+      const top = node('div', 'instruction-top', '');
+      const command = `${item.command_type || 'UNKNOWN'} · ${item.source_asset || '—'}`;
+      top.appendChild(node('b', '', command));
+      top.appendChild(node('span', `pill instruction-${String(item.status || 'WAITING').toLowerCase()}`, item.status || 'WAITING'));
+      card.appendChild(top);
+      card.appendChild(node('p', 'hint', item.transcript || 'No transcript stored.'));
+      if (item.reason) card.appendChild(node('p', 'hint warn', item.reason));
+      let payload = item.payload || {};
+      if (item.payload_json && !Object.keys(payload).length) { try { payload = JSON.parse(item.payload_json); } catch {} }
+      const details = [];
+      for (const key of ['underlying','symbol','option_type','strike','entry_price','stop_loss','target','quantity','target_trade_id']) {
+        if (payload[key] !== undefined && payload[key] !== null) details.push(`${key.replaceAll('_',' ')}: ${payload[key]}`);
+      }
+      if (details.length) card.appendChild(node('p', 'hint', details.join(' · ')));
+      card.appendChild(node('p', 'tiny muted', `${item.created_at || ''} · ${item.session_id || ''}`));
+      host.appendChild(card);
+    }
+  }
+
+  async function refreshPresenterInstructions() {
+    if (presenterBusy) return;
+    presenterBusy = true;
+    try {
+      const response = await fetch('/api/presenter/instructions?limit=15', {cache: 'no-store'});
+      if (!response.ok) return;
+      const payload = await response.json();
+      renderPresenterInstructions(payload.instructions || []);
+    } catch {
+      // Keep the last known ledger state on transient polling failures.
+    } finally { presenterBusy = false; }
+  }
+
   async function refresh() {
     if (busy) return;
     busy = true;
@@ -77,5 +124,7 @@
     }
   }
   refresh();
+  refreshPresenterInstructions();
   window.setInterval(refresh, 1800);
+  window.setInterval(refreshPresenterInstructions, 2500);
 })();

@@ -8,17 +8,19 @@ import hashlib
 import io
 import logging
 import json
+import math
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
-from datetime import date, datetime
+from contextlib import asynccontextmanager, contextmanager
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import unquote, quote
 
 import httpx
@@ -29,6 +31,13 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from stream_execution import validate_stream_candidate, calculate_quantity, make_signal_key
+from presenter_lifecycle import apply_nse_lifecycle_action
+from database_safety import backup_database_before_migration, verify_database_integrity
+from multi_stream_manager import router as multi_stream_router, STREAM_INTERNAL_TOKEN
+from mt5_stream_review import router as mt5_stream_review_router
+from mt5_bridge import router as mt5_bridge_router, init_mt5_bridge_db
+from presenter_commands import (extract_presenter_command, looks_like_presenter_command, make_segment_id, validate_presenter_command)
+from presenter_instruction_store import (init_store as init_presenter_store, record_instruction, get_instruction, list_instructions, claim_instruction, transition_instruction, recover_interrupted_executions)
 
 try:
     from kiteconnect import KiteConnect, KiteTicker
@@ -88,13 +97,25 @@ def now_iso() -> str:
     return datetime.now().astimezone().isoformat()
 
 
-def db() -> sqlite3.Connection:
-    c = sqlite3.connect(DB_PATH, timeout=15)
-    c.row_factory = sqlite3.Row
-    return c
+@contextmanager
+def db() -> Iterator[sqlite3.Connection]:
+    """Open a short-lived SQLite transaction and always close the handle."""
+    connection = sqlite3.connect(DB_PATH, timeout=20)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout=20000")
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def init_db() -> None:
+    # Preserve existing user trades before any additive schema migration.
+    backup_database_before_migration(DB_PATH)
     with db() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS trades (
             id TEXT PRIMARY KEY, status TEXT NOT NULL, underlying TEXT NOT NULL,
@@ -133,6 +154,27 @@ def init_db() -> None:
             c.execute("ALTER TABLE stream_observations ADD COLUMN event_kind TEXT NOT NULL DEFAULT 'model'")
         if "execution_json" not in obs_cols:
             c.execute("ALTER TABLE stream_observations ADD COLUMN execution_json TEXT")
+        # Safe nullable migration: old rows retain unknown lot metadata. New
+        # positions populate these fields; old rows are not assigned a guessed lot.
+        trade_cols = {r[1] for r in c.execute("PRAGMA table_info(trades)").fetchall()}
+        for column, declaration in (("lot_size", "INTEGER"), ("original_quantity", "INTEGER"),
+                                    ("realised_pnl", "REAL NOT NULL DEFAULT 0")):
+            if column not in trade_cols:
+                c.execute(f"ALTER TABLE trades ADD COLUMN {column} {declaration}")
+        # Historical rows were never partially exited by this engine; quantity
+        # is therefore their original quantity, but lot_size remains unknown.
+        c.execute("UPDATE trades SET original_quantity=quantity WHERE original_quantity IS NULL")
+        c.execute("""CREATE TABLE IF NOT EXISTS trade_lifecycle_events (
+            id TEXT PRIMARY KEY, trade_id TEXT NOT NULL, instruction_id TEXT,
+            event_type TEXT NOT NULL, old_values_json TEXT, new_values_json TEXT,
+            created_at TEXT NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS trade_exit_fills (
+            id TEXT PRIMARY KEY, trade_id TEXT NOT NULL, instruction_id TEXT,
+            quantity INTEGER NOT NULL, exit_price REAL NOT NULL, costs_allocated REAL NOT NULL,
+            realised_pnl REAL NOT NULL, created_at TEXT NOT NULL
+        )""")
+    verify_database_integrity(DB_PATH)
 
 
 def all_rows(query: str, params: tuple = ()) -> list[dict[str, Any]]:
@@ -411,16 +453,22 @@ def evaluate_position(token: int, ltp: float, broker: str = "ZERODHA") -> None:
         for p in positions:
             reason = "STOP_LOSS" if ltp <= float(p["stop_loss"]) else ("TARGET" if ltp >= float(p["target"]) else None)
             if reason:
-                pnl = (ltp - float(p["entry"])) * int(p["quantity"]) - float(p["costs"])
-                c.execute("UPDATE trades SET status='CLOSED', current_ltp=?, exit=?, pnl=?, exit_reason=?, closed_at=? WHERE id=?",
-                          (ltp, ltp, pnl, reason, now_iso(), p["id"]))
+                closed_at = now_iso()
+                remaining_qty = int(p["quantity"])
+                allocated_costs = float(p["costs"] or 0)
+                net_fill_pnl = (ltp - float(p["entry"])) * remaining_qty - allocated_costs
+                pnl = float(p["realised_pnl"] or 0) + net_fill_pnl
+                c.execute("UPDATE trades SET status='CLOSED', current_ltp=?, exit=?, pnl=?, realised_pnl=?, exit_reason=?, closed_at=? WHERE id=?",
+                          (ltp, ltp, pnl, pnl, reason, closed_at, p["id"]))
+                c.execute("INSERT INTO trade_exit_fills(id,trade_id,instruction_id,quantity,exit_price,costs_allocated,realised_pnl,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                          (uuid.uuid4().hex, p["id"], None, remaining_qty, ltp, allocated_costs, net_fill_pnl, closed_at))
             else:
                 c.execute("UPDATE trades SET current_ltp=? WHERE id=?", (ltp, p["id"]))
 
 
 def account_summary() -> dict[str, Any]:
     rows = all_rows("SELECT * FROM trades ORDER BY opened_at DESC")
-    realised = sum(float(x["pnl"] or 0) for x in rows if x["status"] == "CLOSED")
+    realised = sum(float(x["pnl"] or 0) if x["status"] == "CLOSED" else float(x.get("realised_pnl") or 0) for x in rows)
     unrealised = sum((float(x["current_ltp"] or x["entry"]) - float(x["entry"])) * int(x["quantity"]) - float(x["costs"]) for x in rows if x["status"] == "OPEN")
     with db() as c:
         capital = float(c.execute("SELECT capital FROM account WHERE id=1").fetchone()[0])
@@ -433,6 +481,10 @@ def account_summary() -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    init_presenter_store(DB_PATH)
+    init_mt5_bridge_db()
+    # Never blindly retry an execution interrupted by a process restart.
+    recover_interrupted_executions(DB_PATH)
     yield
     try:
         if ticker:
@@ -441,7 +493,10 @@ async def lifespan(app: FastAPI):
         pass
 
 
-app = FastAPI(title="QUANT PILOT", version="5.4.0", lifespan=lifespan)
+app = FastAPI(title="QUANT PILOT", version="5.7.0", lifespan=lifespan)
+app.include_router(multi_stream_router)
+app.include_router(mt5_stream_review_router)
+app.include_router(mt5_bridge_router)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
@@ -598,7 +653,7 @@ def health():
     compat_ready = bool(os.getenv("LLM_BASE_URL", "").strip() and os.getenv("LLM_API_KEY", "").strip() and os.getenv("LLM_MODEL", "").strip())
     ai_ready = gemini_ready or compat_ready
     ai_model = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip() if gemini_ready else (os.getenv("LLM_MODEL", "").strip() if compat_ready else None)
-    return {"ok": True, "version": "5.5.0", "default_mode": "DEMO", "kite_connected": bool(kite and kite_access_token),
+    return {"ok": True, "version": "5.7.0", "default_mode": "DEMO", "kite_connected": bool(kite and kite_access_token),
             "angel_connected": bool(angel_jwt), "live_orders_enabled": live_orders_enabled(),
             "auto_execute": env_flag("AUTO_EXECUTE") and live_orders_enabled(),
             "mirror_both_brokers": env_flag("MIRROR_BOTH_BROKERS"),
@@ -606,11 +661,12 @@ def health():
             "ai_configured": ai_ready, "ai_model": ai_model,
             "clip_ai_configured": gemini_ready, "clip_ai_model": os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() if gemini_ready else None,
             "live_ai_configured": gemini_ready, "live_ai_model": os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip() if gemini_ready else None,
-            "screen_capture": "native-media-projection-upload-preview", "max_risk_per_trade": MAX_RISK, "max_open_positions": MAX_OPEN}
+            "screen_capture": "disabled-direct-stream-ingest-only", "phone_role": "remote_dashboard_controller",
+            "ingest_mode": "youtube_yt_dlp_ffmpeg", "max_risk_per_trade": MAX_RISK, "max_open_positions": MAX_OPEN}
 
 
 class ExecutionSettingsBody(BaseModel):
-    mode: str = Field(pattern="^(DEMO|LIVE)$")
+    mode: str = Field(default="DEMO", pattern="^DEMO$")
     broker: str = Field(pattern="^(ZERODHA|ANGELONE)$")
 
 
@@ -758,8 +814,18 @@ async def save_live_stream_event(request: Request):
                    json.dumps(signal, ensure_ascii=False), sheet_json_to_store,
                    json.dumps(evidence[:20], ensure_ascii=False), stored_model, event_hash, kind,
                        json.dumps(parsed.get("auto_execution") or {}, ensure_ascii=False)))
+    presenter_result = None
+    if kind == "transcript" and looks_like_presenter_command(raw_text):
+        supplied_token = request.headers.get("X-QP-Stream-Token", "")
+        if not supplied_token or not secrets.compare_digest(supplied_token, STREAM_INTERNAL_TOKEN):
+            presenter_result = {"status": "WAITING", "reason": "Authenticated ingest-worker identity is required for presenter command extraction."}
+        else:
+            presenter_result = await process_presenter_segment(
+                session_id=session_id, transcript=raw_text, metadata=parsed,
+            )
     return {"ok": True, "observation_id": obs_id, "decision": decision,
-            "sheet_detected": bool(sheet_json_to_store), "sheet": stored_sheet if sheet_detected else None}
+            "sheet_detected": bool(sheet_json_to_store), "sheet": stored_sheet if sheet_detected else None,
+            "presenter_instruction": presenter_result}
 
 
 @app.get("/api/stream/latest-review")
@@ -992,9 +1058,6 @@ class OpenPaperBody(BaseModel):
 
 @app.post("/api/paper/open")
 def open_paper(body: OpenPaperBody):
-    summary = account_summary()
-    if summary["open_count"] >= MAX_OPEN:
-        raise HTTPException(409, f"Blocked: maximum {MAX_OPEN} simultaneous paper positions.")
     if body.quantity % body.lot_size != 0:
         raise HTTPException(400, f"Quantity must be a multiple of the selected lot size ({body.lot_size}).")
     if body.broker == "ZERODHA" and body.token is not None and body.token not in subscribed_tokens:
@@ -1014,9 +1077,17 @@ def open_paper(body: OpenPaperBody):
         raise HTTPException(400, f"Blocked: estimated loss ₹{risk:.2f} exceeds the ₹{MAX_RISK:.2f} risk limit.")
     trade_id = uuid.uuid4().hex[:12]
     with db() as c:
-        c.execute("""INSERT INTO trades(id,status,underlying,symbol,expiry,strike,option_type,token,quantity,entry,stop_loss,target,costs,current_ltp,source,reason,opened_at,broker)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-          (trade_id,"OPEN",body.underlying,body.symbol,body.expiry,body.strike,body.option_type,body.token,body.quantity,entry,body.stop_loss,body.target,body.costs,entry,source,body.reason,now_iso(),body.broker))
+        c.execute("BEGIN IMMEDIATE")
+        open_count = int(c.execute("SELECT COUNT(*) FROM trades WHERE status='OPEN'").fetchone()[0])
+        if open_count >= MAX_OPEN:
+            raise HTTPException(409, f"Blocked: maximum {MAX_OPEN} simultaneous paper positions.")
+        duplicate = c.execute("SELECT id FROM trades WHERE status='OPEN' AND broker=? AND symbol=? LIMIT 1",
+                              (body.broker, body.symbol)).fetchone()
+        if duplicate:
+            raise HTTPException(409, f"An open Demo position already exists for {body.symbol} on {body.broker}.")
+        c.execute("""INSERT INTO trades(id,status,underlying,symbol,expiry,strike,option_type,token,quantity,entry,stop_loss,target,costs,current_ltp,source,reason,opened_at,broker,lot_size,original_quantity,realised_pnl)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (trade_id,"OPEN",body.underlying,body.symbol,body.expiry,body.strike,body.option_type,body.token,body.quantity,entry,body.stop_loss,body.target,body.costs,entry,source,body.reason,now_iso(),body.broker,body.lot_size,body.quantity,0.0))
     return {"opened": True, "trade_id": trade_id, "entry": entry, "estimated_max_loss": risk,
             "source": source, "note": "SIMULATED POSITION. No broker order was sent."}
 
@@ -1038,9 +1109,40 @@ def _fresh_broker_ltp(broker: str, contract: dict[str, Any]) -> float:
     raise HTTPException(400, "Unsupported paper quote broker.")
 
 
+def presenter_trade_receipt(instruction_id: str, db_path: str | Path = DB_PATH) -> dict[str, Any] | None:
+    """Recover a paper trade created before its presenter-ledger receipt committed.
+
+    This is deliberately keyed by the unguessable durable presenter instruction
+    id embedded at creation time. It also finds a position that was later closed,
+    preventing a delayed replay from reopening the same spoken instruction.
+    """
+    marker = f"PRESENTER_INSTRUCTION:{instruction_id}"
+    connection = sqlite3.connect(db_path, timeout=15)
+    connection.row_factory = sqlite3.Row
+    try:
+        row = connection.execute(
+            "SELECT id,status,broker,symbol,quantity,entry,reason FROM trades WHERE reason LIKE ? ORDER BY opened_at DESC LIMIT 1",
+            (f"%{marker}%",),
+        ).fetchone()
+    finally:
+        connection.close()
+    if not row:
+        return None
+    return {
+        "trade_id": str(row["id"]), "trade_status": str(row["status"]),
+        "mode": "DEMO", "broker": str(row["broker"]), "symbol": str(row["symbol"]),
+        "quantity": int(row["quantity"]), "entry": float(row["entry"]),
+        "recovered": True,
+    }
+
+
 def auto_execute_demo_stream(signal: dict[str, Any], confidence: int, body: StreamAnalysisBody,
-                              missing_fields: list[str], contradictions: list[str]) -> dict[str, Any]:
-    """Open a simulated long-option position only after an independent broker quote/risk check."""
+                              missing_fields: list[str], contradictions: list[str],
+                              instruction_id: str) -> dict[str, Any]:
+    """Open a simulated long-option position only for a claimed presenter ENTRY."""
+    instruction = get_instruction(instruction_id, DB_PATH)
+    if not instruction or instruction.get("status") != "EXECUTING" or instruction.get("command_type") != "ENTRY" or instruction.get("market_type") != "NSE_OPTIONS":
+        return {"skipped": "A claimed validated NSE presenter ENTRY is required."}
     with execution_settings_lock:
         mode, broker = execution_mode, execution_broker
     if mode != "DEMO":
@@ -1052,6 +1154,16 @@ def auto_execute_demo_stream(signal: dict[str, Any], confidence: int, body: Stre
     )
     if not checked.get("valid"):
         return {"skipped": checked.get("reason", "Signal failed server validation.")}
+
+    # Recover a trade written just before a crash but whose ledger receipt did
+    # not commit. Never create a second position for the same presenter command.
+    recovered = presenter_trade_receipt(instruction_id)
+    if recovered:
+        return {"placed": [{key: recovered.get(key) for key in
+                            ("mode", "broker", "symbol", "quantity", "entry", "trade_id")}],
+                "simulated": True, "recovered": True,
+                "note": "Recovered the existing Demo paper trade; no new position was opened."}
+
     try:
         contract = nearest_contract(broker, body.underlying, checked["strike"], signal["option_type"])
         quote = _fresh_broker_ltp(broker, contract)
@@ -1093,7 +1205,7 @@ def auto_execute_demo_stream(signal: dict[str, Any], confidence: int, body: Stre
             token=int(contract["token"]), lot_size=int(contract["lot_size"]),
             quantity=int(sizing["quantity"]), broker=broker,
             stop_loss=checked["stop_loss"], target=checked["target"], costs=costs,
-            manual_ltp=quote, reason="AUTO_DEMO · YOUTUBE_DIRECT_STREAM · validated current presenter call",
+            manual_ltp=quote, reason=f"PRESENTER_INSTRUCTION:{instruction_id} · validated current presenter call",
         )
         opened = open_paper(paper)
         with db() as c:
@@ -1116,6 +1228,36 @@ def auto_execute_demo_stream(signal: dict[str, Any], confidence: int, body: Stre
     except Exception:
         pass
     return {"skipped": reason}
+
+
+def _fresh_trade_ltp(trade: dict[str, Any]) -> float:
+    """Fetch a fresh REST quote for an existing paper position's exact contract."""
+    broker = str(trade.get("broker") or "").upper()
+    symbol = str(trade.get("symbol") or "").strip()
+    token = trade.get("token")
+    if not symbol:
+        raise HTTPException(422, "Trade has no exact broker symbol; lifecycle action is blocked.")
+    if broker == "ZERODHA":
+        if not token:
+            raise HTTPException(422, "Trade has no Zerodha instrument token; lifecycle action is blocked.")
+        client = get_kite()
+        key = f"NFO:{symbol}"
+        try:
+            payload = client.ltp([key]).get(key, {})
+            value = float(payload.get("last_price") or 0)
+        except Exception as exc:
+            raise HTTPException(502, f"Fresh Zerodha quote unavailable for {symbol}: {type(exc).__name__}.")
+        if not math.isfinite(value) or value <= 0:
+            raise HTTPException(503, f"Fresh Zerodha quote unavailable for {symbol}.")
+        return value
+    if broker == "ANGELONE":
+        if not token:
+            raise HTTPException(422, "Trade has no Angel One instrument token; lifecycle action is blocked.")
+        value = float(angel_ltp(symbol, int(token)))
+        if not math.isfinite(value) or value <= 0:
+            raise HTTPException(503, f"Fresh Angel One quote unavailable for {symbol}.")
+        return value
+    raise HTTPException(503, "This trade has no connected broker quote source; lifecycle action is blocked.")
 
 
 @app.get("/api/paper/account")
@@ -1141,10 +1283,19 @@ def close_paper(trade_id: str, body: CloseBody):
     if not pos:
         raise HTTPException(404, "Open paper position not found.")
     exit_price = float(body.manual_exit) if body.manual_exit else current_ltp(pos.get("token"), pos["symbol"], pos.get("broker", "ZERODHA"))
-    pnl = (exit_price - float(pos["entry"])) * int(pos["quantity"]) - float(pos["costs"])
+    closed_at = now_iso()
+    remaining_qty = int(pos["quantity"])
+    allocated_costs = float(pos.get("costs") or 0)
+    net_fill_pnl = (exit_price - float(pos["entry"])) * remaining_qty - allocated_costs
+    pnl = float(pos.get("realised_pnl") or 0) + net_fill_pnl
     with db() as c:
-        c.execute("UPDATE trades SET status='CLOSED', current_ltp=?, exit=?, pnl=?, exit_reason='MANUAL_CLOSE', closed_at=? WHERE id=?",
-                  (exit_price, exit_price, pnl, now_iso(), trade_id))
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("UPDATE trades SET status='CLOSED', current_ltp=?, exit=?, pnl=?, realised_pnl=?, exit_reason='MANUAL_CLOSE', closed_at=? WHERE id=? AND status='OPEN'",
+                  (exit_price, exit_price, pnl, pnl, closed_at, trade_id))
+        if c.execute("SELECT changes() AS n").fetchone()["n"] != 1:
+            raise HTTPException(409, "Trade was closed by another event; refresh the Demo journal.")
+        c.execute("INSERT INTO trade_exit_fills(id,trade_id,instruction_id,quantity,exit_price,costs_allocated,realised_pnl,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                  (uuid.uuid4().hex, trade_id, None, remaining_qty, exit_price, allocated_costs, net_fill_pnl, closed_at))
     return {"closed": True, "exit": exit_price, "pnl": pnl, "note": "Paper close only. No broker order was sent."}
 
 
@@ -1309,65 +1460,12 @@ def resume_trading():
 
 
 def maybe_auto_execute(decision: str, signal: dict[str, Any], confidence: int) -> dict[str, Any] | None:
-    """Place at most one fresh REVIEW_SIGNAL per contract every 2 minutes, only when explicitly armed."""
-    global last_auto_order_at
-    if decision != "REVIEW_SIGNAL" or confidence < 90:
-        return None
-    if not env_flag("AUTO_EXECUTE"):
-        return {"skipped": "AUTO_EXECUTE is not true"}
-    if not live_orders_enabled():
-        return {"skipped": "live orders locked or kill switch is on"}
-    with latest_companion_lock:
-        hb = dict(latest_companion_heartbeat)
-    if hb.get("mode") != "LIVE_REVIEW":
-        return {"skipped": "phone mode is DEMO"}
-    try:
-        underlying = str(signal.get("underlying") or "")
-        option_type = str(signal.get("option_type") or "")
-        strike = float(signal["strike"])
-        entry = float(signal["entry"])
-        sl = float(signal["stop_loss"])
-    except (TypeError, ValueError, KeyError):
-        return {"skipped": "incomplete signal"}
-    if option_type not in ("CE", "PE") or signal.get("direction") != "BUY" or not (sl < entry):
-        return {"skipped": "only long options with SL below entry"}
-    key = f"{underlying}:{option_type}:{strike:g}:{round(entry, 2)}"
-    now_ts = time.time()
-    if now_ts - last_auto_order_at.get(key, 0) < 120:
-        return {"skipped": "cooldown 120s for this contract"}
-    primary = str(hb.get("broker") or "ZERODHA").upper()
-    if primary not in ("ZERODHA", "ANGELONE"):
-        primary = "ZERODHA"
-    brokers = [primary]
-    if env_flag("MIRROR_BOTH_BROKERS"):
-        for extra in ("ZERODHA", "ANGELONE"):
-            if extra not in brokers:
-                brokers.append(extra)
-    lots = max(1, int(os.getenv("AUTO_LOTS", "1") or "1"))
-    placed: list[dict[str, Any]] = []
-    errors: list[dict[str, str]] = []
-    for broker in brokers:
-        try:
-            contract = nearest_contract(broker, underlying, strike, option_type)
-            qty = int(contract["lot_size"]) * lots
-            ltp = float(current_ltp(int(contract["token"]), contract["symbol"], broker))
-            limit_price = round(min(max(ltp, 0.05), ltp * 1.005) if ltp > 0 else entry, 2)
-            if not (sl < limit_price):
-                errors.append({broker: "stop is not below the live limit"})
-                continue
-            risk = (limit_price - sl) * qty
-            if risk > MAX_RISK:
-                errors.append({broker: f"risk ₹{risk:.0f} exceeds ₹{MAX_RISK:.0f}"})
-                continue
-            response = submit_option_buy(broker, contract["symbol"], int(contract["token"]), qty, limit_price, sl)
-            _record_order(broker, contract["symbol"], qty, limit_price, risk, response, "AUTO_SUBMITTED")
-            placed.append({"broker": broker, "symbol": contract["symbol"], "quantity": qty,
-                           "limit_price": limit_price, "stop_loss": sl, **response})
-        except Exception as exc:
-            errors.append({broker: str(exc)[:240]})
-    if placed:
-        last_auto_order_at[key] = now_ts
-    return {"placed": placed, "errors": errors}
+    """Legacy AI-reviewer auto execution is intentionally disabled.
+
+    Only the persistent presenter instruction pipeline may authorize a Demo
+    action. This function remains as a compatibility stub for old callers.
+    """
+    return {"skipped": "AI reviewer output is advisory only; a validated presenter instruction ledger record is required."}
 
 
 class SignalBody(BaseModel):
@@ -1436,6 +1534,147 @@ class StreamAnalysisBody(BaseModel):
     selected_lot_size: int | None = Field(default=None, gt=0)
     quantity: int | None = Field(default=None, gt=0)
     estimated_costs: float = Field(default=0, ge=0)
+
+
+async def process_presenter_segment(*, session_id: str, transcript: str, metadata: dict[str, Any]) -> dict[str, Any]:
+    """Extract, validate, persist and (for eligible NSE entries) execute a presenter command.
+
+    AI review events never call this function. It is invoked only for an
+    authenticated, individual transcript segment emitted by the ingest worker.
+    """
+    market_type = str(metadata.get("market_type") or "").upper()
+    if market_type not in {"NSE_OPTIONS", "MT5"}:
+        return {"status": "WAITING", "reason": "Trusted market type is missing or unsupported."}
+    expected_asset = str(metadata.get("source_asset") or "").strip().upper()
+    if market_type == "MT5":
+        expected_asset = str(metadata.get("mt5_symbol") or expected_asset).strip().upper()
+    try:
+        sequence = int(metadata.get("segment_sequence") or 0)
+        received_at_ms = int(metadata.get("segment_received_at_unix_ms") or 0)
+        source_segment_id = str(metadata.get("source_segment_id") or "")
+        expected_segment_id = make_segment_id(session_id, sequence, received_at_ms, transcript)
+    except (TypeError, ValueError):
+        return {"status": "WAITING", "reason": "Transcript segment lacks valid stable identity metadata."}
+    if not secrets.compare_digest(source_segment_id, expected_segment_id):
+        return {"status": "WAITING", "reason": "Transcript segment identity could not be verified."}
+    expected_sha = hashlib.sha256(" ".join(transcript.casefold().split()).encode("utf-8")).hexdigest()
+    if not secrets.compare_digest(str(metadata.get("segment_sha256") or ""), expected_sha):
+        return {"status": "WAITING", "reason": "Transcript segment hash does not match its received text."}
+    received_at = datetime.fromtimestamp(received_at_ms / 1000, tz=timezone.utc).isoformat()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_COMMAND_MODEL", os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")).strip()
+    try:
+        candidate = await extract_presenter_command(
+            transcript=transcript, market_type=market_type, expected_asset=expected_asset,
+            session_id=session_id, source_segment_id=source_segment_id,
+            received_at_unix_ms=received_at_ms, api_key=api_key, model=model,
+        )
+        validated = validate_presenter_command(
+            candidate, transcript=transcript, session_id=session_id,
+            source_segment_id=source_segment_id, source_timestamp=received_at,
+            market_type=market_type, expected_asset=expected_asset,
+        )
+    except Exception as exc:
+        validated = {
+            "session_id": session_id, "source_segment_id": source_segment_id,
+            "source_timestamp": received_at, "transcript": transcript[:4000],
+            "market_type": market_type, "source_asset": expected_asset,
+            "command_type": "UNKNOWN", "command_confidence": 0,
+            "explicit": False, "current": False, "ambiguous": True,
+            "contradictions": [], "evidence": [], "model_version": model,
+            "fingerprint": hashlib.sha256((session_id + source_segment_id + transcript).encode()).hexdigest(),
+            "valid": False, "status": "WAITING",
+            "reason": f"Presenter extraction unavailable ({type(exc).__name__}); no action authorized.",
+        }
+    stored = record_instruction(validated, DB_PATH)
+    instruction = stored.get("instruction") or {}
+    if stored.get("duplicate"):
+        return {"status": instruction.get("status", "WAITING"), "duplicate": True,
+                "instruction_id": instruction.get("id"), "reason": instruction.get("reason") or "Duplicate instruction suppressed."}
+    instruction_id = str(instruction.get("id") or "")
+    if not validated.get("valid"):
+        return {"status": instruction.get("status", "WAITING"), "instruction_id": instruction_id,
+                "reason": validated.get("reason", "Presenter instruction did not pass validation.")}
+
+    if market_type == "NSE_OPTIONS" and validated.get("command_type") in {
+        "ENTRY", "MODIFY_SL", "MODIFY_TARGET", "PARTIAL_EXIT", "FULL_EXIT", "CANCEL"
+    }:
+        with execution_settings_lock:
+            mode = execution_mode
+        if mode != "DEMO":
+            transition_instruction(instruction_id, "WAITING", reason="Options execution mode is not DEMO; no order was sent.", db_path=DB_PATH)
+            return {"status": "WAITING", "instruction_id": instruction_id, "reason": "Only DEMO presenter execution is enabled."}
+        if not claim_instruction(instruction_id, DB_PATH):
+            current = get_instruction(instruction_id, DB_PATH) or {}
+            return {"status": current.get("status", "WAITING"), "instruction_id": instruction_id,
+                    "reason": "Instruction could not be claimed; possible duplicate or concurrent processing."}
+
+        command_type = str(validated.get("command_type") or "UNKNOWN")
+        if command_type == "ENTRY":
+            signal = {key: validated.get(key) for key in ("underlying", "option_type", "strike", "direction", "entry_price", "stop_loss", "target")}
+            signal["entry"] = signal.pop("entry_price")
+            body = StreamAnalysisBody(
+                transcript=transcript, underlying=str(validated["underlying"]),
+                source_asset=str(validated["source_asset"]), capture_source="YOUTUBE_DIRECT_STREAM",
+            )
+            execution = auto_execute_demo_stream(signal, int(validated.get("command_confidence") or 0), body, [], [], instruction_id)
+            placed = execution.get("placed") if isinstance(execution, dict) else None
+            if isinstance(placed, list) and placed:
+                trade_id = str(placed[0].get("trade_id") or "")
+                if trade_id:
+                    transition_instruction(instruction_id, "EXECUTED", reason="Fresh broker quote, contract, lot sizing and Demo risk checks passed.",
+                        execution_receipt={"trade_id": trade_id, "mode": "DEMO", "symbol": placed[0].get("symbol"),
+                                           "quantity": placed[0].get("quantity"), "entry": placed[0].get("entry")},
+                        db_path=DB_PATH, expected_statuses=("EXECUTING",))
+                    return {"status": "EXECUTED", "instruction_id": instruction_id, "execution": execution}
+            reason = str(execution.get("skipped") or "Demo executor returned no verified paper-trade receipt.")[:500]
+            transition_instruction(instruction_id, "WAITING", reason=reason, db_path=DB_PATH, expected_statuses=("EXECUTING",))
+            return {"status": "WAITING", "instruction_id": instruction_id, "reason": reason, "execution": execution}
+
+        try:
+            current_price = None
+            if command_type != "CANCEL":
+                target_trade_id = str(validated.get("target_trade_id") or "")
+                trade_rows = all_rows("SELECT * FROM trades WHERE id=? AND status='OPEN'", (target_trade_id,))
+                if not trade_rows:
+                    raise HTTPException(404, "Exact target paper position is not open.")
+                current_price = _fresh_trade_ltp(trade_rows[0])
+            lifecycle = apply_nse_lifecycle_action(DB_PATH, instruction_id, current_price=current_price)
+            return {"status": "EXECUTED", "instruction_id": instruction_id, "execution": lifecycle}
+        except Exception as exc:
+            reason = (str(exc.detail) if isinstance(exc, HTTPException) else f"{type(exc).__name__}: {exc}")[:500]
+            try:
+                transition_instruction(instruction_id, "WAITING", reason=reason, db_path=DB_PATH, expected_statuses=("EXECUTING",))
+            except Exception:
+                pass
+            return {"status": "WAITING", "instruction_id": instruction_id, "reason": reason, "execution": {"skipped": reason}}
+
+    if market_type == "MT5" and validated.get("command_type") == "ENTRY":
+        # The validated ledger record can be placed in the MT5 Demo approval
+        # queue by the operator; AI review alone cannot create or release it.
+        return {"status": "VALIDATED", "instruction_id": instruction_id,
+                "reason": "Presenter instruction validated. Awaiting separate IC Markets Demo queue approval."}
+
+    transition_instruction(instruction_id, "WAITING", reason="This lifecycle action is not enabled for automatic execution in this build; no trade was changed.", db_path=DB_PATH)
+    return {"status": "WAITING", "instruction_id": instruction_id,
+            "reason": "This presenter lifecycle action is recorded but not automatically executed by this release."}
+
+
+@app.get("/api/presenter/instructions")
+def presenter_instructions(session_id: str | None = Query(None, min_length=8, max_length=80), limit: int = Query(50, ge=1, le=200)):
+    rows = list_instructions(DB_PATH, session_id=session_id, limit=limit)
+    result = []
+    for row in rows:
+        try:
+            row["payload"] = json.loads(row.pop("payload_json") or "{}")
+        except Exception:
+            row["payload"] = {}
+        try:
+            row["execution_receipt"] = json.loads(row.pop("execution_receipt_json") or "null")
+        except Exception:
+            row["execution_receipt"] = None
+        result.append(row)
+    return {"instructions": result, "count": len(result), "real_execution_released": False}
 
 
 def _safe_local_stream_assessment(body: StreamAnalysisBody) -> dict[str, Any]:
@@ -1572,21 +1811,10 @@ async def analyze_stream(body: StreamAnalysisBody):
             if estimated_loss > MAX_RISK and decision == "REVIEW_SIGNAL": decision = "WAIT"
         if not asset_match:
             decision = "NO_TRADE"
-        if direct_stream and not asset_match:
-            execution = {"skipped": "stream source asset does not match selected app underlying"}
-        elif direct_stream:
-            with execution_settings_lock:
-                selected_mode = execution_mode
-            if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":
-                execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)
-            elif selected_mode == "DEMO":
-                execution = {"skipped": "AI decision is not a complete REVIEW_SIGNAL."}
-            else:
-                execution = {"skipped": "REAL mode is read-only; live automated execution is hard-locked in this release."}
-        elif not asset_match:
-            execution = {"skipped": "stream source asset does not match selected app underlying"}
+        if not asset_match:
+            execution = {"skipped": "Stream source asset does not match the selected options underlying."}
         else:
-            execution = maybe_auto_execute(decision, signal, confidence)
+            execution = {"skipped": "AI reviewer is advisory only. Execution requires a separate explicit, current, validated presenter instruction stored in the durable instruction ledger."}
         return {"decision": decision, "confidence": confidence,
                 "source_asset": source_asset, "asset_match": asset_match, "capture_source": body.capture_source,
                 "signal": signal, "evidence": data.get("evidence") if isinstance(data.get("evidence"), list) else [],

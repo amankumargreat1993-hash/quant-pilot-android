@@ -1,30 +1,28 @@
-# QUANT PILOT V5.4.0 — source validation report
+# QUANT PILOT V5.7.0 — validation report
 
 ## Passed in this build environment
-- `python -m py_compile backend/main.py`
-- `node --check` for `app.js`, `live-monitor.js`, and `capture-preview.js`
-- Android manifest XML parsed successfully
-- JavaScript DOM ID audit: all directly referenced IDs are present in index.html
-- TestClient smoke test: health returns v5.4.0; empty capture status returns `NO_COMPANION_HEARTBEAT`; posted test heartbeat returns `COMPANION_ONLINE_NO_FRESH_FRAME` with screen dimensions and local/upload frame counts
-- Live account summary correctly blocks when a broker is not logged in / SDK unavailable
-- Backend routes continue to hard-lock real order submission (423 after schema-valid request)
-- Frame preview has distinct states for no companion, companion online/no frame, captured-on-phone but upload issue, fresh frame, stale frame and backend unavailable
-- `.gitignore` excludes `.env`, SQLite databases, local credentials/tokens, build outputs and keystores
 
-## Not validated / not claimed
-- Android Java has not been compiled in this environment because Android SDK/Gradle are unavailable here. GitHub Actions workflow is included to compile the debug APK.
-- No physical Moto G45 / Android 15 MediaProjection run was performed. Screen permission, frame upload, battery management and audio source must be tested on the phone.
-- No live Zerodha or Angel One login, option quote, funds/positions, or Gemini authenticated request was performed. Those depend on private user credentials and accounts.
-- No real API order placement is enabled.
+- `python -m py_compile backend/*.py tests/*.py`
+- `node --check` for every `backend/static/*.js` file
+- `bash scripts/validate_source.sh`
+- `git diff --cached --check` in a temporary local Git index after whitespace cleanup
+- `python -m unittest discover -s tests -v`: **93 tests passed**
+- Tests cover legacy execution safety, presenter extraction and validation, exact transcript identity across punctuation/Hindi, persistent instruction storage, reconnect duplicate suppression, crash recovery, NSE Demo lifecycle, SQLite backup/integrity behaviour, multi-stream API and concurrency limits, direct ingest helpers, and MT5 queue/bridge behaviour.
+- MT5 API tests prove an AI review by itself cannot queue a trade; a validated exact-symbol presenter instruction is required, and a separate manual Demo approval is required.
+- `PLACED` is retained as a separate state and is not presented as a confirmed fill or an executed presenter instruction.
+- Live NSE broker orders and MT5 REAL execution remain locked in code. Environment settings cannot release them.
 
-## Capture specification
-Android MediaProjection supplies the actual device display surface. The app samples about one frame each second, resizes to max 1920 px and JPEG quality 85 for transmission. This is not lossless, pixel-perfect, or full refresh-rate screen recording. Gemini Live processes video input at 1 FPS. Android protected content can be black/omitted.
-- Backend updater preservation test passed against a disposable target: it created a timestamped backup, copied the new backend/static assets, and left sentinel `.env` and SQLite files unchanged.
+## Warnings and limitations
 
-## Final packaging checks
-- Final source archive created and `unzip -t` passed.
-- Source archive excludes `.env`, local SQLite databases, Python caches, Android build output, signing keys and `.git` data.
-- TestClient smoke test used a synthetic JPEG-shaped test payload only to verify the backend receive/store/retrieve flow; it does not prove the physical phone capture.
-- Live-order route returned HTTP 423 for a schema-valid test order body. No broker order request was transmitted.
-- The updater preservation test passed with sentinel `.env` and SQLite files on a disposable backend.
-- Android Gradle build was not run in this environment (Android SDK/Gradle unavailable). GitHub Actions is the supplied build route; its first run must be checked for a successful APK artifact.
+- The first test pass exposed SQLite resource warnings in test helpers (not application runtime connections). The test helpers were updated to explicitly commit/rollback and close handles. The final full suite ran with `PYTHONWARNINGS=always` and `tracemalloc`; no `ResourceWarning`, failures or errors were emitted.
+- No MetaEditor installation is available in this environment; the `.mq5` EA has not been compiled here.
+- No IC Markets Demo terminal/account was available for forward tests of contract specifications, volume sizing, actual order acceptance/fills, protective SL/TP, partial fills, delayed fills or terminal reconnect behaviour.
+- An MT5 `PLACED` response means the terminal accepted a request; it is not a verified fill. The supplied EA does not yet provide a fully tested asynchronous fill/reconnect reconciliation implementation. Manual MT5 order/position verification is required and unattended MT5 execution is not accepted.
+- No physical Android 15/Moto G45 acceptance, Termux background/wake-lock test, APK build/install or long multi-stream stability test was performed here.
+- No authenticated request against the user's Gemini, YouTube, Zerodha or Angel One accounts was performed. Channel URLs must be publicly accessible and actually live when used.
+- 50 is the saved-channel catalogue size. Active concurrency is hard-capped at 8, defaults to 4, and has not been stress-tested at 8 on the phone.
+
+## Packaging and GitHub
+
+- The source package must omit `.env`, API keys, bridge secrets, local channel/settings overrides, SQLite databases, logs, Python caches, virtual environments, Android build outputs and `.git` data.
+- The connected GitHub integration previously returned HTTP 403 on contents write. A successful GitHub commit or push must not be claimed unless a later write and branch-ref update are confirmed. The release archive and local commands can be used from an authenticated local checkout if GitHub writes remain unavailable.

@@ -1,18 +1,39 @@
-# QUANT PILOT V5.5.0 — Android livestream capture and broker dashboard
+# QUANT PILOT V5.7.0 — Android Termux stream engine and dashboard
 
-Local Termux backend plus a native Android capture app. It samples the phone screen about 5 times a second (JPEG, max side 1920, quality 85), transcribes speech, and reviews frames about every 8 seconds.
+**Project owner: Aman Kumar**
 
-## Modes
+QUANT PILOT is a phone-first dashboard and local Termux backend for independent YouTube livestream monitoring, presenter-instruction validation, NIFTY/BANKNIFTY options Demo paper trading, and a separately gated IC Markets MT5 Demo bridge.
 
-- DEMO: paper positions only. No broker order.
-- REAL ACCOUNT: quotes, funds, and positions. API orders stay off until `LIVE_ORDERS_ENABLED=true` in `backend/.env`. Unattended orders also need `AUTO_EXECUTE=true` and the phone mode set to REAL. `MIRROR_BOTH_BROKERS=true` sends the same signal to Zerodha and Angel One. `POST /api/live/kill` blocks new orders immediately.
+## Device roles
 
-Each live buy also sends a broker-side sell SL-M. That is not a fill guarantee. Zerodha and Angel One reject API orders unless the host IP is registered as static.
+- **Android phone:** Termux runs the backend and direct livestream ingestion. Chrome is the dashboard/controller; add the dashboard to the home screen as a PWA. The phone does not need to play YouTube and does not capture its own screen.
+- **Windows PC:** IC Markets MT5 desktop runs `mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5`. The Expert Advisor is not supported by MT5 mobile.
+- **Android MT5 app:** account/position monitoring only.
 
-## Capture
+## Direct livestream ingest
 
-Android MediaProjection, about 5 FPS, not a lossless recording. YouTube DRM frames can be black. Playback-audio capture falls back to the microphone; use the speaker.
+The Termux worker uses `yt-dlp` to resolve publicly accessible YouTube streams and FFmpeg to split audio/video. Each stream gets an isolated worker, Gemini Live session, transcript, frame buffer, presenter ledger, status, and log. No Android MediaProjection or microphone capture is required for this operating path.
 
-## APK
+The catalogue supports **50 saved channels**. It allows **1–8 active workers**, defaults to **4**, and should be scaled slowly after measuring device CPU, memory, heat, bandwidth, model-session quotas and provider costs. Fifty saved channels does not mean fifty concurrent streams.
 
-This tree does not contain a compiled APK. Push it to GitHub. The workflow builds `app-debug.apk` and uploads artifact `QUANT_PILOT_V5_5_0_CAPTURE_DEBUG_APK`. It is a debug APK for your phone, not a Play Store release.
+## Trading domains and release controls
+
+**NIFTY / BANKNIFTY:** uses Zerodha Kite or Angel One market-data adapters for fresh contract/quote checks. Only explicit, current, unambiguous presenter commands independently validated against the transcript can authorize the Demo paper path. AI `REVIEW_SIGNAL`, pattern recognition, OI/PCR or confidence scores alone are advisory and cannot authorize an entry. The supported Demo lifecycle includes ENTRY, tighter stop modification, target modification, whole-lot partial exit, full exit, and exact same-session pending-instruction cancellation. The configured risk limits are read from `backend/.env`.
+
+**IC Markets MT5:** separate stream prompt and exact-symbol validation. A validated presenter ENTRY is placed in a manual Demo approval queue. The Windows EA only accepts an approved signal from an IC Markets DEMO terminal, and submits protective SL/TP with the market order request. AI review alone cannot queue or release a trade.
+
+**Real-money execution is hard-locked** for NSE broker orders and MT5 in this release. Setting environment flags cannot release it. Run Demo for at least one month and do not edit the lock. `PLACED` in the MT5 bridge means the terminal accepted a request; it is not proof of a fill. The MQL5 source has not been compiled or tested in the user's actual MetaEditor/IC Markets terminal in this environment.
+
+## Install / start on Android
+
+See [`STREAM_INGEST_TERMUX.md`](STREAM_INGEST_TERMUX.md) for the Termux install, FFmpeg/yt-dlp/Deno dependencies, API key setup, start/stop/status commands, and dashboard address. The project has a FastAPI backend under `backend/` and browser dashboard under `backend/static/`.
+
+For Windows MT5 networking and EA setup, see [`WINDOWS_MT5_SETUP.md`](WINDOWS_MT5_SETUP.md). For the full multi-stream and bridge reference, see [`MULTI_STREAMS_ICMARKETS_MT5.md`](MULTI_STREAMS_ICMARKETS_MT5.md).
+
+## Security and data preservation
+
+Never commit `backend/.env`, bridge secrets, stream tokens, local channel/settings overrides, SQLite databases, logs, or credentials. Runtime files are user data and must be preserved when updating the source. Use a private LAN/VPN for the Windows MT5 bridge; do not expose the unauthenticated dashboard/backend to the public internet.
+
+## Validation status
+
+The source validation script, Python compilation, browser JavaScript syntax checks, and 93 automated tests passed in the build environment. See [`VALIDATION_REPORT.md`](VALIDATION_REPORT.md) and [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md). Real Android-device acceptance, APK build/install, MetaEditor compilation, IC Markets Demo forward testing, broker adapter login, and live YouTube/Gemini account connectivity remain external acceptance tests; they are not claimed complete.

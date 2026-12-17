@@ -1,17 +1,15 @@
-QUANT PILOT V5.4.0 — SIMPLE STATUS
+QUANT PILOT V5.7.0 — CURRENT STATUS
 
-WHAT THIS RELEASE DOES
-- Android native MediaProjection companion sends a real JPEG frame to the local Termux backend about once per second. Dashboard shows the actual latest frame only; it never substitutes a mock image.
-- Companion sends a heartbeat every 5 seconds. Dashboard distinguishes no companion installed/running, companion online without a frame, stale frame, and fresh frame.
-- DEMO mode: ₹100,000 virtual account by default; paper positions only; no broker order is sent.
-- REAL ACCOUNT mode: Zerodha or Angel One login; read-only account funds, open positions, option contracts and live quotes. No live order API is enabled in this release.
-- One visible dashboard flow: connect broker, load contracts, refresh quote, review screen/transcript/AI assessment, paper trade in DEMO.
+The source candidate has 93 passing automated tests and passed Python compilation, dashboard JavaScript syntax validation and scripts/validate_source.sh.
 
-IMPORTANT
-This is not a pixel-perfect recorder. Screen sampling is about 1 FPS; JPEG is resized to max 1920 px and quality 85. Gemini Live also processes input video at 1 FPS. Protected/DRM content may appear black. Android asks for screen-share approval for each capture session.
+The phone runs Termux and opens the dashboard in Chrome. It controls direct YouTube livestream workers; yt-dlp + FFmpeg ingest audio/video directly. The phone does not need to capture its screen or play the YouTube stream.
 
-REAL ORDER REQUIREMENTS
-Zerodha and Angel One API order placement require a registered static IP under their current API rules effective 1 April 2026. The app keeps order API execution locked; real trades must be placed in the official broker app. Never put broker secrets in the APK, public GitHub repository, or chat.
+50 channel entries can be saved. Active worker concurrency is hard-capped at 8, default 4. Start with one stream and measure device temperature, memory, battery, network, Gemini session quotas and costs before raising the limit.
 
-TEST STATUS
-Source checks and mocked API tests are performed in this environment. The native Java code has not been built with Android SDK here and has not been physically tested on the Moto G45. GitHub Actions workflow builds a debug APK when pushed. Live broker login, user-specific credentials, actual Gemini connection and device MediaProjection upload require on-phone testing.
+NIFTY/BANKNIFTY Demo trading requires a validated explicit current presenter instruction. The general AI review alone cannot authorize an entry. Presenter lifecycle includes stop tightening, target changes, partial whole-lot exits, full exits and exact pending instruction cancellation.
+
+IC Markets MT5 runs on Windows desktop. MT5 queue entries require a separate validated exact-symbol presenter instruction and manual Demo approval. PLACED is not a fill. EA compile and actual terminal forward tests are still required.
+
+REAL MONEY EXECUTION IS HARD-LOCKED. Stay in Demo at least one month. Do not bypass the lock.
+
+See README.md, HOW_TO_START.txt, IMPLEMENTATION_STATUS.md and VALIDATION_REPORT.md.

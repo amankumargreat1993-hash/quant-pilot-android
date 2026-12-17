@@ -1,11 +1,26 @@
-QUANT PILOT V5.5.0 — start on the phone
+QUANT PILOT V5.7.0 — SAFE START (ANDROID + WINDOWS MT5 DEMO)
 
-1. Copy this project into Termux. In backend/ copy .env.example to .env and fill GEMINI_API_KEY, Kite keys, and ANGEL_API_KEY.
-2. Leave LIVE_ORDERS_ENABLED=false until a paper session looks right. Then set LIVE_ORDERS_ENABLED=true. Set AUTO_EXECUTE=true only if you want the AI path to send orders without tapping the button. Set MIRROR_BOTH_BROKERS=true to hit both brokers. Set AUTO_LOTS and MAX_RISK_PER_TRADE before that.
-3. pip install -r backend/requirements.txt && bash backend/start.sh
-4. Push this repo to GitHub. Actions → Build QUANT PILOT Capture APK → download QUANT_PILOT_V5_5_0_CAPTURE_DEBUG_APK → install the debug APK (allow unknown sources).
-5. Open the APK, paste one YouTube live/share URL, pick DEMO first, tap START MONITORING, approve the full screen, play the stream on the speaker.
-6. Chrome → http://127.0.0.1:8000 for the dashboard. Kill switch is on that page.
-7. Register a static IP with Zerodha and Angel One before expecting API orders to be accepted. A normal phone IP will be rejected.
+ANDROID / TERMUX
+1. Extract this release into a NEW folder. Back up your existing backend/.env, quant_pilot_demo.sqlite3 and runtime channel/settings files before replacing anything.
+2. Install dependencies once: pkg update -y && pkg upgrade -y; pkg install python ffmpeg deno git curl -y.
+3. In backend: python -m pip install -r requirements.txt; python -m pip install --upgrade 'yt-dlp[default]' yt-dlp-ejs.
+4. Copy backend/.env.example to backend/.env. Enter Gemini/broker credentials locally only. Never upload .env or secrets.
+5. Start: cd ~/quant-pilot-android-main && bash scripts/start_backend.sh
+6. Open http://127.0.0.1:8000 in Chrome. Use the multi-channel dashboard. Phone is the remote controller; direct YouTube audio/video is fetched by yt-dlp + FFmpeg.
+7. Start with one stream, then 2–4. There are up to 50 saved channels and a hard active limit of 8; 8 has not been stress-tested on the phone.
 
-Orders are long options only (buy CE/PE) with SL below entry and entry below target. Confidence under 90 never auto-executes. Same contract is cooled down for 120 seconds.
+WINDOWS / IC MARKETS MT5
+1. Run IC Markets MT5 desktop on Windows and sign in to a DEMO account.
+2. Copy mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5 into the terminal's MQL5/Experts folder; compile with MetaEditor F7.
+3. Whitelist the phone backend URL in MT5 WebRequest settings. Set QP_MT5_BRIDGE_TOKEN in backend/.env and the matching EA input locally.
+4. Select exact symbol and MT5 stream. Only a validated presenter ENTRY can be queued. Manually approve DEMO on the phone dashboard.
+5. Inspect order history, actual fills and protective exits in MT5. PLACED is not a fill. The EA requires further actual-terminal fill/reconnect acceptance before unattended use.
+
+SAFETY
+- NSE/BANKNIFTY and MT5 real-money order execution are hard-locked.
+- Remain in DEMO for at least one month. Do not change the code lock or use real-money credentials for execution.
+- Never expose the unauthenticated dashboard on a public IP. Use private LAN/VPN and firewall restrictions.
+- Preserve your database and runtime channel/settings files when updating.
+
+VALIDATION
+See IMPLEMENTATION_STATUS.md and VALIDATION_REPORT.md. Automated source suite: 93 tests passing; physical Android, MetaEditor and IC Markets Demo acceptance remain pending.

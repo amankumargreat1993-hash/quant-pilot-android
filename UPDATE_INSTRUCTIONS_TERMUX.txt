@@ -1,35 +1,21 @@
-QUANT PILOT V5.4.0 — TERMUX UPDATE
+QUANT PILOT V5.7.0 — UPDATE SAFELY IN TERMUX
 
-1. Download the V5.4.0 ZIP to Android Downloads. In Termux:
+IMPORTANT: Do not overwrite your user data. Before changing source, back up:
+- backend/.env (credentials)
+- backend/quant_pilot_demo.sqlite3 (trades and presenter instruction ledger)
+- backend/.multi_stream_channels.json (saved channels)
+- backend/.multi_stream_settings.json (active worker limit)
+- backend/.multi_stream_secret and backend/.mt5_bridge_secret (local API tokens)
 
-  termux-setup-storage
-  mkdir -p "$HOME/qp_update_540"
-  unzip -o "$HOME/storage/downloads/QUANT_PILOT_V5_4_0_FINAL.zip" -d "$HOME/qp_update_540"
+Recommended update:
+1. Extract the release ZIP to a new directory such as ~/quant-pilot-v5.7.0-review.
+2. Compare its source and docs. Copy your .env and runtime data into the new project only after backup.
+3. Keep the existing project directory until the new source passes:
+   bash scripts/validate_source.sh
+   python -m unittest discover -s tests -v
+4. Install/update Python dependencies using backend/requirements.txt and yt-dlp[default] + yt-dlp-ejs.
+5. Start the backend and verify /api/health reports version 5.7.0, default_mode DEMO, screen_capture disabled-direct-stream-ingest-only and phone_role remote_dashboard_controller.
+6. Open the dashboard; test with one publicly accessible stream and confirm independent transcript/frame/status updates.
+7. Keep all real-money order routes disabled. Stay in Demo for at least one month.
 
-2. Stop the old backend with CTRL+C. Return to your EXISTING backend folder (the one containing main.py and static/). Do not guess the path; your earlier shell prompt already showed you were in this folder.
-
-3. Run the updater:
-
-  bash "$HOME/qp_update_540/quant_pilot_android_kit/apply_backend_update.sh" "$PWD"
-
-The script creates a timestamped backup and replaces only main.py and static/. It does NOT replace .env, quant_pilot_demo.sqlite3 or broker tokens.
-
-4. Validate and start:
-
-  python -m py_compile main.py
-  node --check static/app.js
-  node --check static/live-monitor.js
-  node --check static/capture-preview.js
-  python -m uvicorn main:app --host 127.0.0.1 --port 8000
-
-5. Open http://127.0.0.1:8000/api/health. Version should be 5.4.0. Open http://127.0.0.1:8000/api/capture/status to see whether a companion heartbeat/frame has arrived.
-
-6. Install the newly built Android Capture APK (version 1.2.0), (version 1.2.0). Open it, paste a specific YouTube video/live URL, choose mode/broker/market, tap Start, approve screen sharing, and start playback. Return to Chrome dashboard to see the real latest frame.
-
-Troubleshooting:
-- NO_COMPANION_HEARTBEAT: the new APK has not started or the backend is not reachable.
-- COMPANION_ONLINE_NO_FRESH_FRAME: companion reached Termux but no frame upload arrived; check screen permission, service status, Android battery restrictions and that capture is active.
-- CAPTURE_LIVE: actual frame received within 3.5 seconds.
-- FRAME_STALE: last frame exists but no fresh frame in 3.5 seconds.
-
-The native APK must be rebuilt and installed for heartbeat reporting. Keep DEMO selected while testing.
+Do not delete, overwrite, upload or commit the SQLite database, credentials, secrets, logs or runtime configuration. The included old Android screen-capture companion is legacy only; it is not part of the direct YouTube ingest workflow.

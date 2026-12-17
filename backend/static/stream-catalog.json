@@ -1,0 +1,377 @@
+[
+  {
+    "id": "trading-cafe-india",
+    "name": "TRADING CAFE INDIA",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/@TRADINGCAFEINDIA/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection. Channel handle verified; option-buying content."
+  },
+  {
+    "id": "the-chartistt",
+    "name": "The Chartistt",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/channel/UCuihMZ4XSl-1NGnoD8vWrnw/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection. Channel ID verified; index option-buying content."
+  },
+  {
+    "id": "shankytrading",
+    "name": "ShankyTrading",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel URL not independently verified."
+  },
+  {
+    "id": "trading-ideas-advisory",
+    "name": "Trading Ideas advisory",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/@tradingideas2427/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; official YouTube channel verified. NIFTY/BANKNIFTY market analysis and options content."
+  },
+  {
+    "id": "dil-setrader",
+    "name": "Dil Setrader",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel URL not independently verified."
+  },
+  {
+    "id": "trading-mindset",
+    "name": "Trading Mindset",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel URL not independently verified."
+  },
+  {
+    "id": "day09-option-challenge",
+    "name": "Day09 — Option Trading Challenge",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel URL not independently verified."
+  },
+  {
+    "id": "trade-circuit",
+    "name": "Trade Circuit",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/@trade_circuit_live/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection. Channel handle verified; NIFTY/SENSEX options content."
+  },
+  {
+    "id": "tradingfemme20",
+    "name": "Tradingfemme2.0",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/@Tradingfemme2.0/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; official YouTube channel verified. NIFTY/BANKNIFTY/SENSEX live trading."
+  },
+  {
+    "id": "wealth-by-trading",
+    "name": "Wealth By Trading",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel URL not independently verified."
+  },
+  {
+    "id": "tradder-vipul",
+    "name": "TRADDER VVIPUL",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/@traddervvipul/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; verified official channel. NIFTY/BANKNIFTY/SENSEX live options content."
+  },
+  {
+    "id": "hitesh-nanwani",
+    "name": "Hitesh Nanwani",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "https://www.youtube.com/@Hiteshnanwanilive/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; verified official channel. Live option buying content."
+  },
+  {
+    "id": "trade-like-ajay",
+    "name": "Trade Like Ajay",
+    "categories": [
+      "NSE_OPTIONS"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel URL not independently verified."
+  },
+  {
+    "id": "live-trading-with-karol",
+    "name": "Live Trading With Karol",
+    "categories": [
+      "NSE_OPTIONS",
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/@livetradingwithkarol/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection includes both indices and gold/crypto; duplicated into both market dropdowns."
+  },
+  {
+    "id": "bullish-bull-master",
+    "name": "Bullish Bull Master",
+    "categories": [
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/channel/UCJsIlba0RSbBo7_zBC8b6Ig/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; verified channel ID. Categorized MT5 per supplied selection; confirm the current stream is MT5 before review."
+  },
+  {
+    "id": "trade-with-rakhi",
+    "name": "Trade With Rakhi",
+    "categories": [
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/@Tradewithrakhi/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection. Channel handle verified; XAUUSD/gold/BTC content."
+  },
+  {
+    "id": "shivam-william",
+    "name": "Shivam William",
+    "categories": [
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/channel/UCJ8Ol-89ISk4NIAtS8HLXQw/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; stable channel ID corroborated by channel listing and recurring live titles. Verify the symbol before starting."
+  },
+  {
+    "id": "daily-trading-tips",
+    "name": "Daily Trading Tips",
+    "categories": [
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/@DTradingTips/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; verified official channel. Public XAU/USD live chart streams."
+  },
+  {
+    "id": "xauusd-gold-algo-live",
+    "name": "XAUUSD GOLD ALGO LIVE",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; handle was not independently verified, URL intentionally blank."
+  },
+  {
+    "id": "rxpgen",
+    "name": "RXPGEN",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "BTCUSD",
+    "source_note": "Screenshot selection; BTC/ETH trading, URL not independently verified."
+  },
+  {
+    "id": "tradervector-labs",
+    "name": "TraderVector Labs / Trade Vector Labs",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; XAUUSD content, URL not independently verified."
+  },
+  {
+    "id": "autofx",
+    "name": "AutoFX",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "ETHUSD",
+    "source_note": "Screenshot selection; ETHUSD/EURUSD content, URL not independently verified."
+  },
+  {
+    "id": "forex-education-live",
+    "name": "Forex Education Live",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "ETHUSD",
+    "source_note": "Screenshot selection; crypto/index content, URL not independently verified."
+  },
+  {
+    "id": "otl-signals",
+    "name": "OTL Signals",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "ES",
+    "source_note": "Screenshot selection; ES/Bookmap content, URL not independently verified."
+  },
+  {
+    "id": "forexlia",
+    "name": "ForexLia",
+    "categories": [
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/@forexlia/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "USDJPY",
+    "source_note": "Screenshot selection; channel handle verified. Forex/CFD education and market streams."
+  },
+  {
+    "id": "gold-trading-lab",
+    "name": "Gold Trading Lab",
+    "categories": [
+      "MT5"
+    ],
+    "url": "https://www.youtube.com/channel/UC7p7C3cgRx8I13RE4sRpG7A/live",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; verified channel ID. XAUUSD/gold analysis streams."
+  },
+  {
+    "id": "najm-forex",
+    "name": "Najm forex",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; XAUUSD content, URL not independently verified."
+  },
+  {
+    "id": "bfx-trading",
+    "name": "BFX Trading",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; screenshot video metadata refers to XAUUSD on MetaTrader 5; URL not independently verified."
+  },
+  {
+    "id": "aerotrade",
+    "name": "AeroTrade",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; gold/NASDAQ/BTC content, URL not independently verified."
+  },
+  {
+    "id": "ttb-quantitative-lab",
+    "name": "TTB Quantitative Lab",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "BTCUSD",
+    "source_note": "Screenshot selection; EA/BTCUSD content, URL not independently verified."
+  },
+  {
+    "id": "xauusd-ethusd-btcusd",
+    "name": "XAUUSD | ETHUSD | BTCUSD — MT5 Strategy",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; channel handle too uncertain to form a URL."
+  },
+  {
+    "id": "xecta",
+    "name": "xecta",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "BTCUSD",
+    "source_note": "Screenshot selection; BTCUSD/XAUUSD MT5 paper-trading content, URL not independently verified."
+  },
+  {
+    "id": "gogo-algo-live",
+    "name": "GOGO ALGO LIVE",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; MT5 gold/BTC algo content, URL not independently verified."
+  },
+  {
+    "id": "trade-with-sarathi",
+    "name": "Trade with Sarathi",
+    "categories": [
+      "MT5"
+    ],
+    "url": "",
+    "default_underlying": "NIFTY",
+    "default_mt5_symbol": "XAUUSD",
+    "source_note": "Screenshot selection; XAUUSD content, URL not independently verified."
+  }
+]

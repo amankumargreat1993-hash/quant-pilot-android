@@ -1,10 +1,28 @@
-QUANT PILOT V5.4.0 BUILD STATUS
+QUANT PILOT V5.7.0 SOURCE RELEASE CANDIDATE
+Owner: Aman Kumar
 
-- Dashboard redesigned with visible DEMO vs REAL ACCOUNT modes, broker connect, contract load, quote refresh and demo trade workspace.
-- Zerodha Kite Connect and Angel One SmartAPI login/option-contract/quote adapters retained. Added read-only funds and positions summary API.
-- Real broker order placement, modification and cancellation remain hard-locked in backend.
-- Native Android companion version 1.2.0; screen capture upload and 5-second heartbeat.
-- Dashboard diagnostic states: no companion, companion online/no frame, capture/upload issue, capture live and stale frame.
-- GitHub Actions workflow builds a debug APK and uploads it as QUANT_PILOT_V5_4_0_CAPTURE_DEBUG_APK.
+AUTOMATED CHECKS
+- Python compilation: PASS
+- Browser JS syntax: PASS
+- scripts/validate_source.sh: PASS
+- Unit/API test suite: 93 PASS
 
-The source passed Python/JavaScript/manifest and mocked API tests. No APK was compiled in this environment; no physical Moto G45 test or live broker/Gemini login was performed. This is not a production-validated auto-trading system.
+IMPLEMENTED
+- Termux backend + phone browser dashboard
+- Direct YouTube ingest with yt-dlp + FFmpeg
+- Up to 50 saved channels, active worker limit 1–8 (default 4)
+- Isolated per-stream state and Gemini sessions
+- Presenter-authorized command ledger and reconnect duplicate suppression
+- NSE options Demo entries and paper lifecycle actions
+- MT5 exact-symbol presenter queue and manual Demo approval
+- SQLite integrity/backup safeguards
+- NSE/MT5 real order execution hard-locked
+
+NOT YET ACCEPTED EXTERNALLY
+- Windows MetaEditor compile and IC Markets Demo forward test
+- MT5 asynchronous/partial fill and restart/reconnect reconciliation
+- Physical Android 15/Termux/PWA install and background stability
+- Real API credentials/login, actual YouTube/Gemini streams
+- Month-long Demo test and strategy performance validation
+
+This is a tested source release candidate, not production-certified. Do not enable real trading or unattended MT5 execution.
