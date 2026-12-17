@@ -1,207 +1,81 @@
-# QUANT PILOT — Direct YouTube Stream Ingest (Termux)
+# QUANT PILOT — YouTube stream ingest in Termux (V5.6.0)
 
-This patch adds a direct livestream source to the existing QUANT PILOT backend. It does **not** change the dashboard route, the existing JPEG preview API, the Gemini Live proxy, broker adapters, or the DEMO/REAL/kill-switch controls.
+QUANT PILOT can ingest a public YouTube channel/live URL directly using `yt-dlp` and FFmpeg. It does not use phone screen capture or the phone microphone for direct YouTube ingest. The V5.6.0 dashboard adds isolated multi-channel workers and a separate IC Markets MT5 review/bridge path.
 
-## What changes
+## Recommended: dashboard-managed multi-stream mode
 
-- `backend/stream_ingest.py` resolves the public YouTube livestream with `yt-dlp` and decodes it with FFmpeg.
-- FFmpeg creates JPEG frames at **2 FPS**, maximum dimension **1280 px**, JPEG quality **85** by default.
-- FFmpeg decodes audio to **16 kHz, mono, signed 16-bit PCM**; the client sends 100 ms chunks.
-- Every frame is posted to the existing `POST /api/capture/frame` endpoint. The dashboard keeps using the same latest-frame preview.
-- Audio and sampled video frames are sent to the existing `ws://127.0.0.1:8000/ws/gemini-live` proxy using the same `realtimeInput.audio` and `realtimeInput.video` message shapes as the Android capture service.
-- Gemini Live video is sampled at **1 FPS** by default; the dashboard receives 2 FPS.
-- Final transcript segments and structured review results are saved through the existing `/api/stream/live-event` route.
-- The structured reviewer is called every 8 seconds using the latest direct-stream JPEG, and skips review if the latest frame is more than 3.5 seconds old.
-- The source asset and capture source are passed to the backend. If the actual stream asset differs from the app's selected NIFTY/BANKNIFTY underlying, the backend hard-gates the result to **NO_TRADE**. Independently, every `YOUTUBE_DIRECT_STREAM` request skips `maybe_auto_execute()` entirely—even when the source asset matches—so this ingest path is advisory-only and cannot initiate automated orders. The client applies a second execution-disabled guard.
-- The stream client reports `mode=DEMO` and `broker=STREAM_INGEST` in its heartbeat. It never calls broker/order endpoints and never changes `LIVE_ORDERS_ENABLED`, `AUTO_EXECUTE`, REAL/DEMO settings, or the kill switch. Existing Android/other API behavior remains unchanged.
-- `start_stream.sh`, `stop_stream.sh`, and `stream_status.sh` provide simple Termux controls. A PID file and runtime log are kept under `backend/` and added to `.gitignore`.
+1. Install the Termux dependencies once:
 
-## What it does not do
+   ```bash
+   termux-setup-storage
+   pkg update -y
+   pkg install python ffmpeg curl deno termux-api -y
+   cd ~/quant-pilot-android-main
+   if [ -x backend/.venv/bin/python ]; then PY=backend/.venv/bin/python; else PY=python; fi
+   "$PY" -m pip install --upgrade -r backend/requirements.txt
+   ```
 
-- It does not capture the phone display, use MediaProjection, read the microphone, or depend on YouTube being full-screen.
-- The resolver accepts YouTube / youtu.be URLs only. It does not bypass DRM, membership restrictions, private-video access, or YouTube access controls. Use a livestream you are entitled to access and comply with the platform's terms.
-- It does not guarantee uninterrupted ingest. Android can still kill background processes, suspend networking, or lose connectivity. Termux wake lock plus unrestricted battery use reduces that risk but does not make a phone a guaranteed 24/7 server.
-- It does not make the NIFTY/BANKNIFTY option reviewer a gold/forex strategy. For example, with `source_asset=XAUUSD` and `underlying=NIFTY`, the reviewer is forced to NO_TRADE. The chart/audio can still be ingested and displayed.
+2. Start the backend in Termux:
 
-## 1. Install the patch into your existing checkout
+   ```bash
+   cd ~/quant-pilot-android-main/backend
+   if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python; fi
+   "$PY" -m uvicorn main:app --host 127.0.0.1 --port 8000 --log-level info
+   ```
 
-Extract this patch bundle, then run from Termux. Example assumes the ZIP was downloaded to `~/storage/downloads/`:
+3. Open `http://127.0.0.1:8000` in Chrome and use **Multi-channel live monitor** at the top. Choose `NIFTY / BANKNIFTY options` or `MetaTrader 5 · IC Markets`, select the channel, confirm the URL and symbol, then tap **Start selected channel**. Repeat for each channel. The shared channel appears in both category dropdowns.
 
-```bash
-cd ~/quant-pilot-android-main
-unzip -o ~/storage/downloads/quant_pilot_stream_ingest_patch.zip -d ~/qp_stream_patch
-python ~/qp_stream_patch/quant_pilot_stream_ingest_patch/apply_patch.py "$PWD"
-```
+4. Check every channel in the status board. The dashboard shows its process state, Gemini status, frame/audio counters, last decision, confidence, transcript tail and optional independent frame preview. Use **Stop** for one worker or **Stop all** for all dashboard-managed workers.
 
-If your unzip folder name differs, adjust only the path to `apply_patch.py`.
+5. Up to 50 channels can be registered and the active limit can be set from 1 to 50. The Android default is 4 simultaneous workers. Do not jump to 50 on the phone without checking CPU/RAM/thermal load, bandwidth and Gemini concurrent-session quotas/costs. Each worker resolves a YouTube stream, runs FFmpeg audio/video pipelines and owns a separate Gemini Live session.
 
-The installer:
+## Single-stream legacy script
 
-1. Confirms the expected backend source anchors before touching files.
-2. Creates a backup of `backend/main.py` outside the Git repository under `~/.quant-pilot-backups/`.
-3. Adds `source_asset` and `capture_source` to `/api/analyze-stream`; mismatched assets become NO_TRADE.
-4. Adds a server-side direct-stream advisory-only gate that does not call `maybe_auto_execute()` for `YOUTUBE_DIRECT_STREAM`, even if someone later changes live-order settings. Native Android requests continue through the existing execution path.
-5. Installs `backend/stream_ingest.py` and the three shell scripts, and adds `yt-dlp[default]` to backend requirements.
-6. Ignores runtime PID/log files in `.gitignore`.
-
-It does **not** read, copy, print, overwrite, or commit `backend/.env`.
-
-## 2. Install Termux dependencies (one time)
-
-```bash
-termux-setup-storage
-pkg update -y
-pkg install unzip python ffmpeg curl deno termux-api -y
-cd ~/quant-pilot-android-main
-if [ -x backend/.venv/bin/python ]; then PY=backend/.venv/bin/python; else PY=python; fi
-"$PY" -m pip install --upgrade 'yt-dlp[default]' httpx 'websockets>=14,<17'
-deno --version
-"$PY" -m yt_dlp --version
-```
-
-`deno` is required for current yt-dlp YouTube JavaScript-challenge support (minimum yt-dlp-supported Deno version is 2.3.0). The `yt-dlp[default]` extra installs the matching `yt-dlp-ejs` challenge scripts. `termux-api` is optional for ingest, but is used for the Android CPU wake lock if the companion Termux:API Android app is also installed. Keep Termux and Termux:API from the same trusted distribution/source. The start script uses `backend/.venv/bin/python` when present; otherwise it uses Termux's `python`.
-
-## 3. Verify the patch and existing backend config
+`scripts/start_stream.sh` remains available for one legacy direct stream:
 
 ```bash
 cd ~/quant-pilot-android-main
-if [ -x backend/.venv/bin/python ]; then PY=backend/.venv/bin/python; else PY=python; fi
-"$PY" -m py_compile backend/main.py backend/stream_ingest.py
-"$PY" -m unittest discover -s tests -p 'test_stream_ingest_direct.py' -v
-"$PY" - <<'PY'
-from dotenv import dotenv_values
-c = dotenv_values('backend/.env')
-print('GEMINI_MODEL:', c.get('GEMINI_MODEL'))
-print('GEMINI_LIVE_MODEL:', c.get('GEMINI_LIVE_MODEL'))
-PY
+bash scripts/start_stream.sh "https://www.youtube.com/watch?v=YOUR_LIVE_VIDEO_ID" NIFTY NIFTY
 ```
 
-Expected model configuration for the current project setup:
-
-```text
-GEMINI_MODEL: gemini-3.5-flash-lite
-GEMINI_LIVE_MODEL: gemini-3.8-live
-```
-
-Start the existing backend in a separate Termux session (or leave the current healthy backend running):
+Arguments are YouTube URL, source asset, app underlying. For NIFTY use `NIFTY NIFTY`; for BANKNIFTY use `BANKNIFTY BANKNIFTY`. An XAUUSD stream in this NIFTY reviewer will be gated to NO_TRADE. The script uses the original shared capture frame and one worker PID/log. Do not use it as a substitute for the dashboard's multi-worker manager when running several streams.
 
 ```bash
-cd ~/quant-pilot-android-main/backend
-if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python; fi
-"$PY" -m uvicorn main:app --host 127.0.0.1 --port 8000 --log-level info
-```
-
-Verify it from another Termux session:
-
-```bash
-curl -s http://127.0.0.1:8000/api/health
-```
-
-The response should have `ok=true`, `live_ai_configured=true`, `live_ai_model=gemini-3.8-live`, and `clip_ai_model=gemini-3.5-flash-lite`.
-
-## 4. Stop native phone screen capture before using direct ingest
-
-Open the QUANT PILOT Capture APK and stop its current capture service. This prevents MediaProjection frames and direct livestream frames from racing to overwrite the same latest-frame endpoint. The start script checks `/api/capture/status` and refuses to run while any old companion heartbeat is still online; wait until `companion_online` becomes `false` before retrying.
-
-You do not need to uninstall the APK. It is simply not used as a video/audio capture source in this mode.
-
-## 5. Start a YouTube livestream
-
-From the project root:
-
-```bash
-cd ~/quant-pilot-android-main
-bash scripts/start_stream.sh "https://www.youtube.com/watch?v=YOUR_LIVE_VIDEO_ID" XAUUSD NIFTY
-```
-
-Arguments:
-
-1. YouTube livestream URL.
-2. Actual chart/source asset (`XAUUSD` in this example).
-3. App underlying (`NIFTY` or `BANKNIFTY`).
-
-The source asset is an explicit operator setting, not an AI-detected value. Confirm the chart symbol in the livestream before starting and pass the correct value; do not label a gold/forex/crypto stream as NIFTY. If the URL is omitted, the script prompts for it. Defaults are `XAUUSD` and `NIFTY`.
-
-Because `XAUUSD` does not equal `NIFTY`, the chart still appears in the same dashboard and its audio is transcribed, but the structured reviewer is forced to **NO_TRADE**. This is deliberate: gold prices must never be interpreted as NIFTY option premiums.
-
-## 6. Check status and logs
-
-```bash
-cd ~/quant-pilot-android-main
 bash scripts/stream_status.sh
-```
-
-Live log:
-
-```bash
-tail -f ~/quant-pilot-android-main/backend/.stream_ingest.log
-```
-
-Expected log milestones include:
-
-- `Backend OK`
-- `Resolving the current YouTube livestream media URLs with yt-dlp`
-- `Resolved stream: ...`
-- `Gemini Live connected (gemini-3.8-live)`
-- `Ingest active ...`
-- `TRANSCRIPT: ...`
-- `STRUCTURED REVIEW: NO_TRADE ...` when the actual asset is XAUUSD and app underlying is NIFTY
-
-The existing local dashboard remains at `http://127.0.0.1:8000`.
-
-## 7. Stop the stream
-
-```bash
-cd ~/quant-pilot-android-main
 bash scripts/stop_stream.sh
 ```
 
-The process handles SIGTERM, stops FFmpeg, closes the Gemini websocket, marks its heartbeat disconnected, removes its PID file, and releases the Termux wake lock if available.
+## Stream processing and NIFTY/BANKNIFTY Demo
 
-## 8. Useful optional tuning
+Multi-stream workers default to 1 dashboard frame/sec, 0.5 Gemini video frames/sec, 960 px maximum side, JPEG quality 78 and structured review every 15 seconds. Frames, audio, transcripts, heartbeats, review state and status are isolated by channel/category session ID.
 
-Defaults are conservative for a phone:
+The NSE options path retains the existing strict rules: explicit current BUY CE/PE call, matching NIFTY/BANKNIFTY source asset, complete fields, confidence threshold, no contradiction, exact listed contract, fresh broker quote, quote-distance check, crossed SL/target check, position/risk limit and duplicate prevention. In DEMO, a qualifying call may create a simulated paper position. It never sends an order to Zerodha or Angel One. Real-account views and order routes remain hard-locked/read-only.
 
-```bash
-QP_STREAM_FPS=2 QP_GEMINI_FPS=1 QP_STREAM_MAX_SIDE=1280 QP_STREAM_JPEG_QUALITY=85 QP_STREAM_REVIEW_SECONDS=8 \
-bash scripts/start_stream.sh "https://www.youtube.com/watch?v=YOUR_LIVE_VIDEO_ID" XAUUSD NIFTY
-```
+## IC Markets MT5 path
 
-Allowed ranges:
+MT5 livestreams have a distinct symbol-aware reviewer and must not be interpreted as NIFTY option trades. The operator selects the IC Markets symbol (for example `XAUUSD` or the exact suffix-bearing symbol displayed in MT5 Market Watch). Only a current explicit call with symbol, direction, entry, stop-loss, target, valid price geometry and high reading confidence becomes a candidate.
 
-- Dashboard frame rate: 0.5–5 FPS.
-- Gemini video frame rate: 0.5–1 FPS.
-- Maximum frame dimension: 960–1920 px.
-- JPEG quality: 60–95.
-- Structured review interval: 5–60 seconds.
+A candidate is **not** an order. The dashboard requires **Queue for MT5 demo** and a second **Approve DEMO** action. The MQL5 EA then polls the authenticated queue from an IC Markets MT5 desktop terminal or Windows VPS. Read [`MULTI_STREAMS_ICMARKETS_MT5.md`](MULTI_STREAMS_ICMARKETS_MT5.md) for token configuration, terminal networking, EA compilation, risk inputs and forward-test instructions.
 
-For lower phone load, reduce dashboard FPS to 1 and maximum dimension to 960. A higher dashboard frame rate does not make Gemini Live reason faster; Gemini video is capped at 1 FPS by default.
+REAL MT5 execution is hard-locked by both the backend and EA in this version. MetaTrader 5 Android cannot run Expert Advisors; keep the EA on Windows desktop/VPS and use the mobile app only to monitor the same account.
 
-## 9. Android screen-off reliability
+## YouTube and device limitations
 
-- The start script calls `termux-wake-lock` when available.
-- Set Android Settings → Apps → Termux → Battery usage to Unrestricted (wording may vary).
-- Keep Wi-Fi/mobile data available and disable battery saver during long sessions.
-- Do not force-stop Termux. The phone screen can be locked, but the OS/network can still interrupt the process.
-- If the stream ends or the media URLs expire, the client re-runs yt-dlp to resolve fresh URLs and reconnects with bounded backoff.
+- Use a stream the account is entitled to access. The resolver does not bypass DRM, membership, private-video or YouTube access restrictions.
+- The live URL must actually resolve to a playable livestream. Channel `/live` links can fail when the channel is offline; retry when live or paste the exact current live video URL.
+- Android can kill/suspend background processes or networking. Termux wake lock and unrestricted battery use reduce interruptions but do not guarantee 24/7 service.
+- A 50-worker limit means software support, not a guarantee that a phone or API subscription can sustain 50 concurrent decoders/model sessions.
+- Do not expose the backend directly to the public internet. For a separate MT5 terminal, use a trusted private LAN/VPN and configure firewall/access controls. The MT5 bridge token must remain private.
 
-## 10. Git review and commit
+## Safe configuration and Git
 
-After installation:
+Runtime files such as `backend/.env`, `backend/.multi_stream_channels.json`, `backend/.multi_stream_settings.json`, `.multi_stream_secret`, `.mt5_bridge_secret`, logs and SQLite databases are local-only and excluded from Git. Never commit or send API keys, bridge tokens or broker credentials.
+
+Run the checks before updating:
 
 ```bash
 cd ~/quant-pilot-android-main
-git status --short
+bash scripts/validate_source.sh
+python -m unittest discover -s tests -v
 git diff --check
-git diff --stat
 ```
-
-Review the diff, then commit only the source and docs:
-
-```bash
-git add backend/main.py backend/stream_ingest.py backend/requirements.txt scripts/start_stream.sh scripts/stop_stream.sh scripts/stream_status.sh .gitignore STREAM_INGEST_TERMUX.md tests/test_stream_ingest_direct.py
-git commit -m "Add direct YouTube livestream ingest for Termux"
-git push origin main
-```
-
-Do not add `backend/.env`, API keys, `.stream_ingest.pid`, or `.stream_ingest.log`. No new APK build is required for this backend-only capture path. The phone Capture APK is no longer needed to acquire the livestream frames/audio. Keep it installed only if you still use its other controls; do not start its MediaProjection capture while direct ingest is active.

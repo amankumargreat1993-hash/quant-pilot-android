@@ -32,4 +32,11 @@ grep -q 'latestCapturedFrame' backend/static/index.html
 ! grep -q 'proactivity: {proactiveVideo: true}' backend/static/live-monitor.js
 ! grep -q 'outputAudioTranscription' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
 
-echo 'Source validation passed (Python + browser JS syntax + model/API/release assertions).'
+python -m py_compile backend/multi_stream_manager.py backend/mt5_stream_review.py backend/mt5_bridge.py backend/stream_ingest.py
+node --check backend/static/multi-streams.js
+grep -q 'max_channels.*MAX_CHANNELS' backend/multi_stream_manager.py
+grep -q 'MT5_REAL_EXECUTION_RELEASED = False' backend/mt5_bridge.py
+grep -q 'InpEnableRealTrading = false' mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5
+grep -q 'multi-streams' backend/static/index.html
+
+echo 'Source validation passed (Python + browser JS syntax + multi-stream/MT5 safety assertions).'

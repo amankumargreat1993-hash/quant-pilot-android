@@ -29,7 +29,9 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from stream_execution import validate_stream_candidate, calculate_quantity, make_signal_key
-from presenter_instruction_store import init_instruction_store
+from multi_stream_manager import router as multi_stream_router
+from mt5_stream_review import router as mt5_stream_review_router
+from mt5_bridge import router as mt5_bridge_router, init_mt5_bridge_db
 
 try:
     from kiteconnect import KiteConnect, KiteTicker
@@ -434,7 +436,7 @@ def account_summary() -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    init_instruction_store(DB_PATH)
+    init_mt5_bridge_db()
     yield
     try:
         if ticker:
@@ -443,7 +445,10 @@ async def lifespan(app: FastAPI):
         pass
 
 
-app = FastAPI(title="QUANT PILOT", version="5.4.0", lifespan=lifespan)
+app = FastAPI(title="QUANT PILOT", version="5.6.0", lifespan=lifespan)
+app.include_router(multi_stream_router)
+app.include_router(mt5_stream_review_router)
+app.include_router(mt5_bridge_router)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
@@ -600,7 +605,7 @@ def health():
     compat_ready = bool(os.getenv("LLM_BASE_URL", "").strip() and os.getenv("LLM_API_KEY", "").strip() and os.getenv("LLM_MODEL", "").strip())
     ai_ready = gemini_ready or compat_ready
     ai_model = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip() if gemini_ready else (os.getenv("LLM_MODEL", "").strip() if compat_ready else None)
-    return {"ok": True, "version": "5.5.0", "default_mode": "DEMO", "kite_connected": bool(kite and kite_access_token),
+    return {"ok": True, "version": "5.6.0", "default_mode": "DEMO", "kite_connected": bool(kite and kite_access_token),
             "angel_connected": bool(angel_jwt), "live_orders_enabled": live_orders_enabled(),
             "auto_execute": env_flag("AUTO_EXECUTE") and live_orders_enabled(),
             "mirror_both_brokers": env_flag("MIRROR_BOTH_BROKERS"),
@@ -1579,10 +1584,10 @@ async def analyze_stream(body: StreamAnalysisBody):
         elif direct_stream:
             with execution_settings_lock:
                 selected_mode = execution_mode
-            if selected_mode == "DEMO":
-                execution = {
-                    "skipped": "AI reviewer execution disabled. Only validated presenter instructions may authorize Demo actions."
-                }
+            if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":
+                execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)
+            elif selected_mode == "DEMO":
+                execution = {"skipped": "AI decision is not a complete REVIEW_SIGNAL."}
             else:
                 execution = {"skipped": "REAL mode is read-only; live automated execution is hard-locked in this release."}
         elif not asset_match:

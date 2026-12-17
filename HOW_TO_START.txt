@@ -1,11 +1,46 @@
-QUANT PILOT V5.5.0 — start on the phone
+QUANT PILOT V5.6.0 — SAFE START (ANDROID + WINDOWS MT5)
 
-1. Copy this project into Termux. In backend/ copy .env.example to .env and fill GEMINI_API_KEY, Kite keys, and ANGEL_API_KEY.
-2. Leave LIVE_ORDERS_ENABLED=false until a paper session looks right. Then set LIVE_ORDERS_ENABLED=true. Set AUTO_EXECUTE=true only if you want the AI path to send orders without tapping the button. Set MIRROR_BOTH_BROKERS=true to hit both brokers. Set AUTO_LOTS and MAX_RISK_PER_TRADE before that.
-3. pip install -r backend/requirements.txt && bash backend/start.sh
-4. Push this repo to GitHub. Actions → Build QUANT PILOT Capture APK → download QUANT_PILOT_V5_5_0_CAPTURE_DEBUG_APK → install the debug APK (allow unknown sources).
-5. Open the APK, paste one YouTube live/share URL, pick DEMO first, tap START MONITORING, approve the full screen, play the stream on the speaker.
-6. Chrome → http://127.0.0.1:8000 for the dashboard. Kill switch is on that page.
-7. Register a static IP with Zerodha and Angel One before expecting API orders to be accepted. A normal phone IP will be rejected.
+IMPORTANT TEST-PERIOD LOCK
+- Keep QUANT PILOT in DEMO while testing for at least one month.
+- Do not enable live orders, AUTO_EXECUTE, or any REAL-account execution.
+- This release hard-locks Zerodha/Angel One live order routes and IC Markets MT5 REAL execution in code.
+- The IC Markets EA sends orders only to an IC Markets DEMO account, and only after you approve a signal in the dashboard.
 
-Orders are long options only (buy CE/PE) with SL below entry and entry below target. Confidence under 90 never auto-executes. Same contract is cooled down for 120 seconds.
+A) ANDROID PHONE — QUANT PILOT BACKEND AND DASHBOARD
+1. Copy/extract this project as ~/quant-pilot-android-main in Termux.
+2. Create backend/.env from backend/.env.example. Fill only your own Gemini and broker API credentials locally. Never paste credentials into ChatGPT or commit backend/.env.
+3. Install dependencies once:
+   cd ~/quant-pilot-android-main
+   pkg update -y
+   pkg install python ffmpeg curl deno termux-api -y
+   python -m pip install --upgrade -r backend/requirements.txt
+4. Start the backend:
+   cd ~/quant-pilot-android-main/backend
+   python -m uvicorn main:app --host 127.0.0.1 --port 8000 --log-level info
+5. Open http://127.0.0.1:8000 in Chrome on the phone. Use Multi-channel live monitor.
+6. Start with 1–2 streams. Default active worker limit is 4. Do not raise to 50 until the PC/phone resource use and Gemini quota/costs are measured.
+7. Stop one stream with its Stop control or all multi-stream workers with Stop all.
+
+B) WINDOWS PC — IC MARKETS MT5 DEMO EXPERT ADVISOR
+1. Install MetaTrader 5 desktop and log in to your IC Markets DEMO account. Confirm the server name includes “ICMarkets” and the account mode shown in the terminal is DEMO.
+2. In MT5, choose File → Open Data Folder → MQL5 → Experts. Copy mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5 into that folder.
+3. Open the file in MetaEditor and press F7 to compile. Attach the compiled EA to the exact symbol chart (for example, XAUUSD or the exact suffix shown in Market Watch).
+4. The Termux backend normally binds to 127.0.0.1, which Windows cannot reach. Only when connecting the Windows PC, restart the backend on the phone with --host 0.0.0.0 while both devices are on the same trusted private Wi-Fi/LAN. Use the phone's private LAN IP in the EA URL, e.g. http://PHONE_LAN_IP:8000. Restrict the phone firewall/network to trusted devices. Never port-forward or expose the dashboard/backend to the public internet.
+5. In MT5, open Tools → Options → Expert Advisors and add the exact trusted backend base URL to “Allow WebRequest for listed URL”.
+6. Set the EA's InpBackendBaseUrl to that same phone LAN URL. Set InpBridgeToken to the value in backend/.env (QP_MT5_BRIDGE_TOKEN). Keep the token private; never share it in chat or screenshots.
+7. Start the EA and check the MT5 Experts and Journal tabs. The dashboard's MT5 bridge status should report connected only when the server is identified as IC Markets and the account mode is DEMO.
+8. In QUANT PILOT, wait for a fresh MT5 review, tap Queue for MT5 demo, review it carefully, and then explicitly tap Approve DEMO. Watch the MT5 terminal and phone MT5 app for the resulting position, SL and TP. A “PLACED” status is not confirmation of a fill.
+
+C) PHONE MONITORING
+- Log in to the same IC Markets DEMO account in MT5 Android to view account balance, positions and history.
+- The Android MT5 app cannot run Expert Advisors. The Windows PC must remain on, connected to the internet, and logged in with MT5 open while the EA is operating.
+- The phone dashboard is for QUANT PILOT stream/review/bridge status; the MT5 Android app is for broker-side account monitoring.
+
+D) BEFORE ANY REAL-MONEY USE
+This build does not support REAL execution. Do not edit code locks or try to bypass them. Complete at least one month of DEMO observation plus MetaEditor compilation, IC Markets terminal forward testing, order/fill/partial-fill/reconnect/restart tests, and verified protective SL/TP behavior before reassessing the project. No profitability is guaranteed.
+
+TROUBLESHOOTING
+- Port 8000 already in use: do not start a second backend. Open the existing dashboard or stop the old uvicorn process first.
+- Windows EA cannot connect: check same private Wi-Fi, phone LAN IP, backend bound to 0.0.0.0, firewall, exact WebRequest allow-list URL and bridge token.
+- Bridge not connected: check the EA is attached and running, terminal server contains ICMarkets, account mode is DEMO, and the token matches.
+- Channel has no frames: the YouTube channel may not be live/public, or yt-dlp/FFmpeg/Gemini may be unavailable. Paste the current live video URL if the channel /live page does not resolve.

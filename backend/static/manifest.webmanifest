@@ -1,10 +1,17 @@
 {
-  "name": "QUANT PILOT V5.4.0",
+  "name": "QUANT PILOT V5.6.0",
   "short_name": "Quant Pilot",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b1220",
   "theme_color": "#0b1220",
-  "description": "Simple livestream monitor with audio capture, native Android screen capture, AI review and persistent visible spreadsheet observations.",
-  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
+  "description": "Multi-channel YouTube livestream monitoring, per-channel AI review, NIFTY/BANKNIFTY Demo paper trading and IC Markets MT5 Demo approval bridge.",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

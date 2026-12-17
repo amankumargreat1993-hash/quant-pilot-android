@@ -1,0 +1,50 @@
+import sys
+import unittest
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1] / "backend"
+sys.path.insert(0, str(BACKEND))
+
+from multi_stream_manager import (  # noqa: E402
+    MAX_CHANNELS, _all_channels, instance_id_for, is_youtube_url,
+    normalise_categories, slugify_channel, validate_youtube_url,
+)
+
+
+class MultiStreamManagerTests(unittest.TestCase):
+    def test_catalogue_is_under_50_and_has_requested_category_split(self):
+        channels = _all_channels()
+        self.assertLessEqual(len(channels), MAX_CHANNELS)
+        self.assertEqual(len(channels), 34)
+        self.assertEqual(sum(c["categories"] == ["NSE_OPTIONS"] for c in channels), 13)
+        self.assertEqual(sum(c["categories"] == ["MT5"] for c in channels), 20)
+        self.assertEqual(sum(set(c["categories"]) == {"NSE_OPTIONS", "MT5"} for c in channels), 1)
+
+    def test_shared_channel_appears_in_both_categories(self):
+        shared = [c for c in _all_channels() if c["id"] == "live-trading-with-karol"]
+        self.assertEqual(len(shared), 1)
+        self.assertEqual(set(shared[0]["categories"]), {"NSE_OPTIONS", "MT5"})
+
+    def test_youtube_validation_rejects_search_and_other_domains(self):
+        self.assertTrue(is_youtube_url("https://www.youtube.com/@TRADINGCAFEINDIA/live"))
+        self.assertTrue(is_youtube_url("https://youtube.com/watch?v=abc123"))
+        self.assertTrue(is_youtube_url("https://youtu.be/abc123"))
+        self.assertFalse(is_youtube_url("https://www.youtube.com/results?search_query=nifty"))
+        self.assertFalse(is_youtube_url("https://example.com/live"))
+        with self.assertRaises(ValueError):
+            validate_youtube_url("https://www.youtube.com/results?search_query=nifty")
+
+    def test_category_alias_and_session_id_are_deterministic(self):
+        self.assertEqual(normalise_categories("BOTH"), ["NSE_OPTIONS", "MT5"])
+        self.assertEqual(instance_id_for("trade-circuit", "MT5"), "trade-circuit-mt5")
+        self.assertEqual(instance_id_for("trade-circuit", "NSE_OPTIONS"), "trade-circuit-nse_options")
+        self.assertNotEqual(instance_id_for("trade-circuit", "MT5"), instance_id_for("trade-circuit", "NSE_OPTIONS"))
+        with self.assertRaises(ValueError):
+            normalise_categories(["CRYPTO"])
+
+    def test_slug_is_stable(self):
+        self.assertEqual(slugify_channel("The Chartistt LIVE!"), "the-chartistt-live")
+
+
+if __name__ == "__main__":
+    unittest.main()

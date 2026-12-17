@@ -1,10 +1,24 @@
-QUANT PILOT V5.4.0 BUILD STATUS
+QUANT PILOT V5.6.0 BUILD STATUS
 
-- Dashboard redesigned with visible DEMO vs REAL ACCOUNT modes, broker connect, contract load, quote refresh and demo trade workspace.
-- Zerodha Kite Connect and Angel One SmartAPI login/option-contract/quote adapters retained. Added read-only funds and positions summary API.
-- Real broker order placement, modification and cancellation remain hard-locked in backend.
-- Native Android companion version 1.2.0; screen capture upload and 5-second heartbeat.
-- Dashboard diagnostic states: no companion, companion online/no frame, capture/upload issue, capture live and stale frame.
-- GitHub Actions workflow builds a debug APK and uploads it as QUANT_PILOT_V5_4_0_CAPTURE_DEBUG_APK.
+- Retains the original phone-first dashboard, single-stream monitor, direct YouTube ingest and NIFTY/BANKNIFTY DEMO paper engine.
+- Adds a 50-entry channel catalogue with a separate NIFTY/BANKNIFTY and MT5 dropdown. The one screenshot channel classified as both, Live Trading With Karol, appears in both categories.
+- Adds independent worker processes, audio/video/Gemini sessions, status, transcripts, decision state and JPEG frame previews for each running channel/category.
+- Includes 14 prefilled screenshot-derived channel/live URLs; the remaining entries stay editable with blank URL fields when a canonical URL could not be confirmed.
+- Adds an IC Markets MT5 symbol-specific AI review, operator approval queue and MQL5 Expert Advisor bridge for approved DEMO signals.
+- Real broker order submission remains hard-locked for Zerodha/Angel One and IC Markets MT5. The MQL5 EA has not been compiled in MetaEditor or forward-tested on an IC Markets DEMO terminal.
+- Default multi-stream concurrency is 4 for Android resource safety; the dashboard permits 1–50 after device/network/provider-capacity assessment.
 
-The source passed Python/JavaScript/manifest and mocked API tests. No APK was compiled in this environment; no physical Moto G45 test or live broker/Gemini login was performed. This is not a production-validated auto-trading system.
+VALIDATION IN THIS BUILD ENVIRONMENT
+- Python compilation passed for backend/*.py.
+- Node syntax validation passed for every backend/static/*.js file.
+- scripts/validate_source.sh passed.
+- All 30 Python unit/API tests passed.
+- FastAPI TestClient validates the 34-channel starter catalogue, 50-channel cap, concurrency setting, shared-channel categories, server-stored MT5 review, queue approval/rejection and isolated per-stream frames/status.
+
+NOT VALIDATED
+- No 50-stream real-device load test was performed.
+- No current user-authenticated Gemini/YouTube session was used in this environment.
+- No IC Markets terminal connection, MetaEditor compile, actual DEMO fill, protective stop/target, partial-fill, restart or reconnect test was performed.
+- No Android APK build or physical Moto G45 / Android 15 acceptance test was performed.
+
+This source build is a development/test handoff, not a real-money production release. See VALIDATION_REPORT.md and MULTI_STREAMS_ICMARKETS_MT5.md.

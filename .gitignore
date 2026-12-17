@@ -19,3 +19,9 @@ local.properties
 *.log
 backend/.stream_ingest.pid
 backend/.stream_ingest.log
+# Multi-stream runtime state and bridge secrets
+backend/.multi_stream_channels.json
+backend/.multi_stream_settings.json
+backend/.multi_stream_secret
+backend/.mt5_bridge_secret
+backend/.multi_stream_*.log

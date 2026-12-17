@@ -1,35 +1,21 @@
-QUANT PILOT V5.4.0 — TERMUX UPDATE
+QUANT PILOT V5.6.0 — UPDATE SAFELY IN TERMUX
 
-1. Download the V5.4.0 ZIP to Android Downloads. In Termux:
+1. Back up your existing project and preserve backend/.env and backend/quant_pilot_demo.sqlite3. Never overwrite or upload either file.
+2. Stop the running QUANT PILOT backend with CTRL+C. Stop active legacy streams with scripts/stop_stream.sh if used.
+3. Extract the V5.6.0 source archive into a new folder first and inspect it. After confirming the backup, update the project source files while preserving backend/.env, backend/quant_pilot_demo.sqlite3, backend/.multi_stream_channels.json and runtime secret files.
+4. In Termux install/update dependencies:
+   cd ~/quant-pilot-android-main
+   pkg update -y
+   pkg install python ffmpeg curl deno termux-api -y
+   python -m pip install --upgrade -r backend/requirements.txt
+5. Validate:
+   python -m py_compile backend/*.py
+   for f in backend/static/*.js; do node --check "$f"; done
+   bash scripts/validate_source.sh
+   python -m unittest discover -s tests -v
+6. Start one backend only:
+   cd ~/quant-pilot-android-main/backend
+   python -m uvicorn main:app --host 127.0.0.1 --port 8000 --log-level info
+7. Open http://127.0.0.1:8000 in Chrome. Version should report 5.6.0. Keep DEMO mode and live execution disabled.
 
-  termux-setup-storage
-  mkdir -p "$HOME/qp_update_540"
-  unzip -o "$HOME/storage/downloads/QUANT_PILOT_V5_4_0_FINAL.zip" -d "$HOME/qp_update_540"
-
-2. Stop the old backend with CTRL+C. Return to your EXISTING backend folder (the one containing main.py and static/). Do not guess the path; your earlier shell prompt already showed you were in this folder.
-
-3. Run the updater:
-
-  bash "$HOME/qp_update_540/quant_pilot_android_kit/apply_backend_update.sh" "$PWD"
-
-The script creates a timestamped backup and replaces only main.py and static/. It does NOT replace .env, quant_pilot_demo.sqlite3 or broker tokens.
-
-4. Validate and start:
-
-  python -m py_compile main.py
-  node --check static/app.js
-  node --check static/live-monitor.js
-  node --check static/capture-preview.js
-  python -m uvicorn main:app --host 127.0.0.1 --port 8000
-
-5. Open http://127.0.0.1:8000/api/health. Version should be 5.4.0. Open http://127.0.0.1:8000/api/capture/status to see whether a companion heartbeat/frame has arrived.
-
-6. Install the newly built Android Capture APK (version 1.2.0), (version 1.2.0). Open it, paste a specific YouTube video/live URL, choose mode/broker/market, tap Start, approve screen sharing, and start playback. Return to Chrome dashboard to see the real latest frame.
-
-Troubleshooting:
-- NO_COMPANION_HEARTBEAT: the new APK has not started or the backend is not reachable.
-- COMPANION_ONLINE_NO_FRESH_FRAME: companion reached Termux but no frame upload arrived; check screen permission, service status, Android battery restrictions and that capture is active.
-- CAPTURE_LIVE: actual frame received within 3.5 seconds.
-- FRAME_STALE: last frame exists but no fresh frame in 3.5 seconds.
-
-The native APK must be rebuilt and installed for heartbeat reporting. Keep DEMO selected while testing.
+For the Windows IC Markets MT5 terminal, follow HOW_TO_START.txt and MULTI_STREAMS_ICMARKETS_MT5.md. Never replace .env/database/runtime secrets from the archive. Never expose the backend publicly.

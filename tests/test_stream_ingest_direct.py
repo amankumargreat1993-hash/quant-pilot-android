@@ -46,6 +46,16 @@ class StreamIngestHelpersTest(unittest.TestCase):
         self.assertEqual(payload["realtimeInputConfig"]["turnCoverage"], "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO")
         self.assertIn("XAUUSD", payload["systemInstruction"]["parts"][0]["text"])
 
+    def test_mt5_gemini_setup_uses_exact_terminal_symbol_context(self):
+        setup = build_gemini_setup(
+            "gemini-3.8-live", "XAUUSD.a", "NIFTY", "", "",
+            market_type="MT5", mt5_symbol="XAUUSD.a",
+        )
+        prompt = setup["setup"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("IC Markets MetaTrader 5", prompt)
+        self.assertIn("XAUUSD.a", prompt)
+        self.assertIn("Do not map prices to NIFTY/BANKNIFTY options", prompt)
+
     def test_audio_chunk_is_100ms_16khz_mono_pcm16(self):
         self.assertEqual(AUDIO_CHUNK_BYTES, 3200)
 
@@ -61,8 +71,8 @@ class StreamIngestHelpersTest(unittest.TestCase):
         self.assertIn('capture_source: str = Field(default="ANDROID_SCREEN"', source)
         self.assertIn('REAL_EXECUTION_RELEASED = False', source)
         self.assertIn('if direct_stream and not asset_match:', source)
-        self.assertIn('AI reviewer execution disabled. Only validated presenter instructions may authorize Demo actions.', source)
-        self.assertNotIn('execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)', source)
+        self.assertIn('if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":', source)
+        self.assertIn('execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)', source)
         self.assertIn('REAL mode is read-only; live automated execution is hard-locked in this release.', source)
         self.assertIn('if not asset_match:\n            decision = "NO_TRADE"', source)
 

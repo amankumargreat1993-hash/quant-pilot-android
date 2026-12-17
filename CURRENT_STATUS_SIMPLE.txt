@@ -1,17 +1,21 @@
-QUANT PILOT V5.4.0 — SIMPLE STATUS
+QUANT PILOT V5.6.0 — SIMPLE STATUS
 
-WHAT THIS RELEASE DOES
-- Android native MediaProjection companion sends a real JPEG frame to the local Termux backend about once per second. Dashboard shows the actual latest frame only; it never substitutes a mock image.
-- Companion sends a heartbeat every 5 seconds. Dashboard distinguishes no companion installed/running, companion online without a frame, stale frame, and fresh frame.
-- DEMO mode: ₹100,000 virtual account by default; paper positions only; no broker order is sent.
-- REAL ACCOUNT mode: Zerodha or Angel One login; read-only account funds, open positions, option contracts and live quotes. No live order API is enabled in this release.
-- One visible dashboard flow: connect broker, load contracts, refresh quote, review screen/transcript/AI assessment, paper trade in DEMO.
+WHAT THIS RELEASE ADDS
+- Up to 50 saved YouTube channels, separately categorized for NIFTY/BANKNIFTY and MT5.
+- Each active channel/category pair has an isolated worker, video/audio ingest, Gemini session, transcript, frame preview, review state and counters.
+- Shared screenshot channel Live Trading With Karol is listed in both dropdowns.
+- Dashboard can add channels later and manage individual workers or stop all workers.
+- Active concurrency defaults to 4 for Android/Termux safety and can be raised to 50 only after measuring hardware, network and Gemini provider capacity.
+- IC Markets MT5 review path and a manual signal approval queue are added, plus an MQL5 desktop/VPS DEMO bridge.
 
-IMPORTANT
-This is not a pixel-perfect recorder. Screen sampling is about 1 FPS; JPEG is resized to max 1920 px and quality 85. Gemini Live also processes input video at 1 FPS. Protected/DRM content may appear black. Android asks for screen-share approval for each capture session.
+EXECUTION SAFETY
+- NIFTY/BANKNIFTY DEMO continues to use the existing paper engine and quote/risk checks.
+- Zerodha/Angel One real-account views remain read-only; broker API order routes are hard-locked.
+- IC Markets MT5 bridge executes DEMO-approved signals only. REAL account mode is rejected by both EA and server.
+- MT5 needs the Windows desktop terminal or a Windows VPS. The MT5 Android app can monitor positions but cannot run EAs.
 
-REAL ORDER REQUIREMENTS
-Zerodha and Angel One API order placement require a registered static IP under their current API rules effective 1 April 2026. The app keeps order API execution locked; real trades must be placed in the official broker app. Never put broker secrets in the APK, public GitHub repository, or chat.
+CHANNEL LINKS
+Fourteen screenshot-derived channels have prefilled `/live` links after channel-level verification. Other screenshot names remain saved with blank URLs where a canonical URL could not be verified confidently; add their links in the dashboard.
 
 TEST STATUS
-Source checks and mocked API tests are performed in this environment. The native Java code has not been built with Android SDK here and has not been physically tested on the Moto G45. GitHub Actions workflow builds a debug APK when pushed. Live broker login, user-specific credentials, actual Gemini connection and device MediaProjection upload require on-phone testing.
+Python syntax checks, browser JavaScript syntax checks and all 30 Python unit tests pass in the current build environment. FastAPI TestClient smoke tests pass for catalogue count, active limit, MT5 candidate creation, DEMO approval and REAL approval rejection. MetaEditor/IC Markets terminal compile and live/demo server forward testing have not been performed here. The Android APK has not been physically tested on the Moto G45.
