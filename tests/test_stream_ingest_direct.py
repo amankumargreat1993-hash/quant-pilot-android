@@ -61,8 +61,8 @@ class StreamIngestHelpersTest(unittest.TestCase):
         self.assertIn('capture_source: str = Field(default="ANDROID_SCREEN"', source)
         self.assertIn('REAL_EXECUTION_RELEASED = False', source)
         self.assertIn('if direct_stream and not asset_match:', source)
-        self.assertIn('if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":', source)
-        self.assertIn('execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)', source)
+        self.assertIn('AI reviewer execution disabled. Only validated presenter instructions may authorize Demo actions.', source)
+        self.assertNotIn('execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)', source)
         self.assertIn('REAL mode is read-only; live automated execution is hard-locked in this release.', source)
         self.assertIn('if not asset_match:\n            decision = "NO_TRADE"', source)
 

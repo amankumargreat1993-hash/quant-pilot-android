@@ -134,6 +134,7 @@ class StreamIngest:
         self.stop_event = asyncio.Event()
         self.send_lock = asyncio.Lock()
         self.transcript = ""
+        self.transcript_segment_sequence = 0
         self.latest_frame: bytes | None = None
         self.latest_frame_at = 0.0
         self.frames_read = 0
@@ -353,6 +354,13 @@ class StreamIngest:
             "transcript": self.transcript[-8_000:],
             "session_id": self.session_id,
         }
+        if kind == "transcript":
+            payload["segment_text"] = text[:8_000]
+            payload["segment_sequence"] = self.transcript_segment_sequence
+            payload["segment_received_at_unix_ms"] = int(time.time() * 1000)
+            payload["segment_sha256"] = __import__("hashlib").sha256(
+                text.strip().encode("utf-8")
+            ).hexdigest()
         try:
             response = await self.http.post(self.api_base + "/api/stream/live-event", json=payload)
             response.raise_for_status()
@@ -380,6 +388,7 @@ class StreamIngest:
         if isinstance(transcript, dict) and transcript.get("text") and transcript.get("finished", True):
             text = str(transcript["text"]).strip()
             if text:
+                self.transcript_segment_sequence += 1
                 self.transcript = (self.transcript + " " + text).strip()[-MAX_TRANSCRIPT_CHARS:]
                 LOG.info("TRANSCRIPT: %s", text)
                 await self.record_event("transcript", text, {"source": "YOUTUBE_DIRECT_STREAM", "model": self.live_model})

@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from stream_execution import validate_stream_candidate, calculate_quantity, make_signal_key
+from presenter_instruction_store import init_instruction_store
 
 try:
     from kiteconnect import KiteConnect, KiteTicker
@@ -433,6 +434,7 @@ def account_summary() -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    init_instruction_store(DB_PATH)
     yield
     try:
         if ticker:
@@ -1577,10 +1579,10 @@ async def analyze_stream(body: StreamAnalysisBody):
         elif direct_stream:
             with execution_settings_lock:
                 selected_mode = execution_mode
-            if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":
-                execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)
-            elif selected_mode == "DEMO":
-                execution = {"skipped": "AI decision is not a complete REVIEW_SIGNAL."}
+            if selected_mode == "DEMO":
+                execution = {
+                    "skipped": "AI reviewer execution disabled. Only validated presenter instructions may authorize Demo actions."
+                }
             else:
                 execution = {"skipped": "REAL mode is read-only; live automated execution is hard-locked in this release."}
         elif not asset_match:
