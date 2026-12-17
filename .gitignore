@@ -25,3 +25,8 @@ backend/.multi_stream_settings.json
 backend/.multi_stream_secret
 backend/.mt5_bridge_secret
 backend/.multi_stream_*.log
+backend/.transcript-seq-*
+
+# Local database migration backups
+*.pre-migration-*.bak
+*.bak

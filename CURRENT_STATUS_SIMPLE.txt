@@ -1,21 +1,15 @@
-QUANT PILOT V5.6.0 — SIMPLE STATUS
+QUANT PILOT V5.7.0 — CURRENT STATUS
 
-WHAT THIS RELEASE ADDS
-- Up to 50 saved YouTube channels, separately categorized for NIFTY/BANKNIFTY and MT5.
-- Each active channel/category pair has an isolated worker, video/audio ingest, Gemini session, transcript, frame preview, review state and counters.
-- Shared screenshot channel Live Trading With Karol is listed in both dropdowns.
-- Dashboard can add channels later and manage individual workers or stop all workers.
-- Active concurrency defaults to 4 for Android/Termux safety and can be raised to 50 only after measuring hardware, network and Gemini provider capacity.
-- IC Markets MT5 review path and a manual signal approval queue are added, plus an MQL5 desktop/VPS DEMO bridge.
+The source candidate has 93 passing automated tests and passed Python compilation, dashboard JavaScript syntax validation and scripts/validate_source.sh.
 
-EXECUTION SAFETY
-- NIFTY/BANKNIFTY DEMO continues to use the existing paper engine and quote/risk checks.
-- Zerodha/Angel One real-account views remain read-only; broker API order routes are hard-locked.
-- IC Markets MT5 bridge executes DEMO-approved signals only. REAL account mode is rejected by both EA and server.
-- MT5 needs the Windows desktop terminal or a Windows VPS. The MT5 Android app can monitor positions but cannot run EAs.
+The phone runs Termux and opens the dashboard in Chrome. It controls direct YouTube livestream workers; yt-dlp + FFmpeg ingest audio/video directly. The phone does not need to capture its screen or play the YouTube stream.
 
-CHANNEL LINKS
-Fourteen screenshot-derived channels have prefilled `/live` links after channel-level verification. Other screenshot names remain saved with blank URLs where a canonical URL could not be verified confidently; add their links in the dashboard.
+50 channel entries can be saved. Active worker concurrency is hard-capped at 8, default 4. Start with one stream and measure device temperature, memory, battery, network, Gemini session quotas and costs before raising the limit.
 
-TEST STATUS
-Python syntax checks, browser JavaScript syntax checks and all 30 Python unit tests pass in the current build environment. FastAPI TestClient smoke tests pass for catalogue count, active limit, MT5 candidate creation, DEMO approval and REAL approval rejection. MetaEditor/IC Markets terminal compile and live/demo server forward testing have not been performed here. The Android APK has not been physically tested on the Moto G45.
+NIFTY/BANKNIFTY Demo trading requires a validated explicit current presenter instruction. The general AI review alone cannot authorize an entry. Presenter lifecycle includes stop tightening, target changes, partial whole-lot exits, full exits and exact pending instruction cancellation.
+
+IC Markets MT5 runs on Windows desktop. MT5 queue entries require a separate validated exact-symbol presenter instruction and manual Demo approval. PLACED is not a fill. EA compile and actual terminal forward tests are still required.
+
+REAL MONEY EXECUTION IS HARD-LOCKED. Stay in Demo at least one month. Do not bypass the lock.
+
+See README.md, HOW_TO_START.txt, IMPLEMENTATION_STATUS.md and VALIDATION_REPORT.md.

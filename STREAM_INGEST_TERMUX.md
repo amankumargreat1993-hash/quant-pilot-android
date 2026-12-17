@@ -1,81 +1,105 @@
-# QUANT PILOT — YouTube stream ingest in Termux (V5.6.0)
+# QUANT PILOT V5.7.0 — Direct YouTube livestream ingest in Termux
 
-QUANT PILOT can ingest a public YouTube channel/live URL directly using `yt-dlp` and FFmpeg. It does not use phone screen capture or the phone microphone for direct YouTube ingest. The V5.6.0 dashboard adds isolated multi-channel workers and a separate IC Markets MT5 review/bridge path.
+QUANT PILOT resolves publicly accessible YouTube channel/live URLs with `yt-dlp` and processes audio/video with FFmpeg inside Termux. The phone is the backend host and remote dashboard/controller. It does **not** need to play the livestream, capture its own screen, or use the microphone for this ingest route.
 
-## Recommended: dashboard-managed multi-stream mode
+## 1. Termux dependencies
 
-1. Install the Termux dependencies once:
+Use a current Termux installation and update packages:
 
-   ```bash
-   termux-setup-storage
-   pkg update -y
-   pkg install python ffmpeg curl deno termux-api -y
-   cd ~/quant-pilot-android-main
-   if [ -x backend/.venv/bin/python ]; then PY=backend/.venv/bin/python; else PY=python; fi
-   "$PY" -m pip install --upgrade -r backend/requirements.txt
-   ```
+```bash
+pkg update -y && pkg upgrade -y
+pkg install python ffmpeg deno git curl -y
+```
 
-2. Start the backend in Termux:
+Install project dependencies in the backend directory:
 
-   ```bash
-   cd ~/quant-pilot-android-main/backend
-   if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python; fi
-   "$PY" -m uvicorn main:app --host 127.0.0.1 --port 8000 --log-level info
-   ```
+```bash
+cd ~/quant-pilot-android-main/backend
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install --upgrade 'yt-dlp[default]' yt-dlp-ejs
+```
 
-3. Open `http://127.0.0.1:8000` in Chrome and use **Multi-channel live monitor** at the top. Choose `NIFTY / BANKNIFTY options` or `MetaTrader 5 · IC Markets`, select the channel, confirm the URL and symbol, then tap **Start selected channel**. Repeat for each channel. The shared channel appears in both category dropdowns.
+The current YouTube resolver may require Deno and yt-dlp's JavaScript challenge support. YouTube availability and extractor behaviour can change; keep yt-dlp updated. This software does not bypass private/member-only streams, DRM, geographic controls, or account restrictions.
 
-4. Check every channel in the status board. The dashboard shows its process state, Gemini status, frame/audio counters, last decision, confidence, transcript tail and optional independent frame preview. Use **Stop** for one worker or **Stop all** for all dashboard-managed workers.
+## 2. Configure credentials locally
 
-5. Up to 50 channels can be registered and the active limit can be set from 1 to 50. The Android default is 4 simultaneous workers. Do not jump to 50 on the phone without checking CPU/RAM/thermal load, bandwidth and Gemini concurrent-session quotas/costs. Each worker resolves a YouTube stream, runs FFmpeg audio/video pipelines and owns a separate Gemini Live session.
+Copy `backend/.env.example` to `backend/.env`, then edit it locally. Add only the API keys you actually use (`GEMINI_API_KEY`, Zerodha and/or Angel One credentials). Never paste API keys, broker passwords, PINs, TOTP seeds, or bridge tokens into chat or commit them to Git.
 
-## Single-stream legacy script
+Set the safe defaults before the first run:
 
-`scripts/start_stream.sh` remains available for one legacy direct stream:
+```env
+MAX_RISK_PER_TRADE=1000
+MAX_OPEN_POSITIONS=3
+QP_MAX_ACTIVE_STREAMS=4
+```
+
+`MAX_RISK_PER_TRADE` is an estimated paper-trade stop-risk cap, not a guarantee against slippage, gaps, bad data or model errors. Review it before use.
+
+## 3. Start backend and dashboard
+
+In one Termux session:
+
+```bash
+cd ~/quant-pilot-android-main/backend
+bash ../scripts/start_backend.sh
+```
+
+Open `http://127.0.0.1:8000` in Chrome on the Android phone. Use Chrome's **Add to Home screen** to make the dashboard easy to open. Keep Termux unrestricted from Android battery optimisation and, where available, use Termux:API wake-lock support for longer runs.
+
+The start script checks whether a backend is already responding and checks port availability before launching. If port 8000 is already occupied, inspect the existing process before stopping anything; do not blindly kill an unknown process. Check with:
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/health
+```
+
+## 4. Run multi-channel streams
+
+The dashboard has up to **50 saved channel entries** and a hard limit of **8 active workers**; the default is **4**. Start with one stream, then 2–4. Every active stream/category pair has a separate stream ID, FFmpeg pipeline, Gemini Live session, transcript context, frame preview, presenter instruction ledger, heartbeat and log. `BOTH` channels create separate NSE and MT5 sessions.
+
+Tune the resource settings only after measurement:
+
+```env
+QP_MAX_ACTIVE_STREAMS=4
+QP_MULTI_STREAM_FPS=1
+QP_MULTI_GEMINI_FPS=0.5
+QP_MULTI_MAX_SIDE=960
+QP_MULTI_JPEG_QUALITY=78
+QP_MULTI_REVIEW_SECONDS=15
+```
+
+Fifty saved entries do not represent a promise that a phone or model subscription can sustain fifty simultaneous workers. CPU/RAM, thermal load, battery, network, YouTube extractor availability, Gemini quotas and costs set the practical maximum.
+
+## 5. Single direct ingest helper (optional)
+
+The multi-channel dashboard is the normal workflow. For a standalone worker, use the helper script with a public YouTube URL:
 
 ```bash
 cd ~/quant-pilot-android-main
-bash scripts/start_stream.sh "https://www.youtube.com/watch?v=YOUR_LIVE_VIDEO_ID" NIFTY NIFTY
-```
-
-Arguments are YouTube URL, source asset, app underlying. For NIFTY use `NIFTY NIFTY`; for BANKNIFTY use `BANKNIFTY BANKNIFTY`. An XAUUSD stream in this NIFTY reviewer will be gated to NO_TRADE. The script uses the original shared capture frame and one worker PID/log. Do not use it as a substitute for the dashboard's multi-worker manager when running several streams.
-
-```bash
+bash scripts/start_stream.sh 'https://www.youtube.com/@channel/live' XAUUSD NIFTY
 bash scripts/stream_status.sh
 bash scripts/stop_stream.sh
 ```
 
-## Stream processing and NIFTY/BANKNIFTY Demo
+The `SOURCE_ASSET` and NSE underlying must match for an NSE signal; an asset mismatch forces `NO_TRADE`. Prefer multi-stream UI for the separate MT5 symbol selection.
 
-Multi-stream workers default to 1 dashboard frame/sec, 0.5 Gemini video frames/sec, 960 px maximum side, JPEG quality 78 and structured review every 15 seconds. Frames, audio, transcripts, heartbeats, review state and status are isolated by channel/category session ID.
+## 6. What authorizes a Demo action
 
-The NSE options path retains the existing strict rules: explicit current BUY CE/PE call, matching NIFTY/BANKNIFTY source asset, complete fields, confidence threshold, no contradiction, exact listed contract, fresh broker quote, quote-distance check, crossed SL/target check, position/risk limit and duplicate prevention. In DEMO, a qualifying call may create a simulated paper position. It never sends an order to Zerodha or Angel One. Real-account views and order routes remain hard-locked/read-only.
+The multimodal model may review charts, audio, visible spreadsheet cells and transcript context, but its general `REVIEW_SIGNAL` is advisory only. A separate presenter-command extractor must identify an explicit, current and unambiguous instruction; its evidence must match the transcript, confidence must pass the configured threshold, and structural/market validation must pass. Historical recaps, hypotheticals, negations, contradictions, stale spreadsheet rows, missing values, unsupported commands and duplicate instructions fail closed.
 
-## IC Markets MT5 path
+NSE Demo entries use fresh broker REST LTP and the configured risk/position limits. Presenter commands can modify a stop only to tighten it, modify a target, partially exit whole lots, fully exit, or cancel an exact pending same-session instruction. These actions change paper positions only; they do not send broker orders.
 
-MT5 livestreams have a distinct symbol-aware reviewer and must not be interpreted as NIFTY option trades. The operator selects the IC Markets symbol (for example `XAUUSD` or the exact suffix-bearing symbol displayed in MT5 Market Watch). Only a current explicit call with symbol, direction, entry, stop-loss, target, valid price geometry and high reading confidence becomes a candidate.
+## 7. Stop and inspect
 
-A candidate is **not** an order. The dashboard requires **Queue for MT5 demo** and a second **Approve DEMO** action. The MQL5 EA then polls the authenticated queue from an IC Markets MT5 desktop terminal or Windows VPS. Read [`MULTI_STREAMS_ICMARKETS_MT5.md`](MULTI_STREAMS_ICMARKETS_MT5.md) for token configuration, terminal networking, EA compilation, risk inputs and forward-test instructions.
+Use the dashboard to stop a selected stream or all multi-stream workers. For the standalone helper, use `bash scripts/stop_stream.sh` and inspect `bash scripts/stream_status.sh`. Do not delete the SQLite database or runtime channel/settings files when updating the project; they contain the audit ledger and user configuration.
 
-REAL MT5 execution is hard-locked by both the backend and EA in this version. MetaTrader 5 Android cannot run Expert Advisors; keep the EA on Windows desktop/VPS and use the mobile app only to monitor the same account.
+## 8. Validation
 
-## YouTube and device limitations
-
-- Use a stream the account is entitled to access. The resolver does not bypass DRM, membership, private-video or YouTube access restrictions.
-- The live URL must actually resolve to a playable livestream. Channel `/live` links can fail when the channel is offline; retry when live or paste the exact current live video URL.
-- Android can kill/suspend background processes or networking. Termux wake lock and unrestricted battery use reduce interruptions but do not guarantee 24/7 service.
-- A 50-worker limit means software support, not a guarantee that a phone or API subscription can sustain 50 concurrent decoders/model sessions.
-- Do not expose the backend directly to the public internet. For a separate MT5 terminal, use a trusted private LAN/VPN and configure firewall/access controls. The MT5 bridge token must remain private.
-
-## Safe configuration and Git
-
-Runtime files such as `backend/.env`, `backend/.multi_stream_channels.json`, `backend/.multi_stream_settings.json`, `.multi_stream_secret`, `.mt5_bridge_secret`, logs and SQLite databases are local-only and excluded from Git. Never commit or send API keys, bridge tokens or broker credentials.
-
-Run the checks before updating:
+Run on the phone after installation:
 
 ```bash
-cd ~/quant-pilot-android-main
 bash scripts/validate_source.sh
 python -m unittest discover -s tests -v
-git diff --check
 ```
+
+The source tests do not replace an actual YouTube livestream, Gemini credentials, Zerodha/Angel One account login, or Windows/IC Markets Demo forward test.

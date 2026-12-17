@@ -6,7 +6,7 @@ BACKEND = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND))
 
 from multi_stream_manager import (  # noqa: E402
-    MAX_CHANNELS, _all_channels, instance_id_for, is_youtube_url,
+    MAX_CHANNELS, MAX_ACTIVE_STREAMS, _active_limit, _all_channels, instance_id_for, is_youtube_url,
     normalise_categories, slugify_channel, validate_youtube_url,
 )
 
@@ -44,6 +44,10 @@ class MultiStreamManagerTests(unittest.TestCase):
 
     def test_slug_is_stable(self):
         self.assertEqual(slugify_channel("The Chartistt LIVE!"), "the-chartistt-live")
+
+    def test_active_stream_limit_is_hard_capped_at_eight(self):
+        self.assertEqual(MAX_ACTIVE_STREAMS, 8)
+        self.assertLessEqual(_active_limit(), MAX_ACTIVE_STREAMS)
 
 
 if __name__ == "__main__":

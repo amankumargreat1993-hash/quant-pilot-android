@@ -1,8 +1,8 @@
 """Bounded multi-livestream manager with isolated per-channel state.
 
-Supports 50 saved YouTube channels and up to 50 concurrent worker sessions.
-The default concurrent cap is intentionally conservative for Android/Termux and
-can be raised from the dashboard after assessing device, network and API limits.
+Supports 50 saved YouTube channels and up to 8 concurrent worker sessions.
+The default active limit is 4; the hard cap protects Android/Termux resources,
+network bandwidth and provider rate limits.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ RUNTIME_CATALOG = ROOT / ".multi_stream_channels.json"
 RUNTIME_SETTINGS = ROOT / ".multi_stream_settings.json"
 TOKEN_FILE = ROOT / ".multi_stream_secret"
 MAX_CHANNELS = 50
+MAX_ACTIVE_STREAMS = 8
 ALLOWED_CATEGORIES = {"NSE_OPTIONS", "MT5"}
 YOUTUBE_HOSTS = {
     "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
@@ -196,7 +197,7 @@ def _active_limit() -> int:
         value = int(saved.get("active_limit", os.getenv("QP_MAX_ACTIVE_STREAMS", "4"))) if isinstance(saved, dict) else int(os.getenv("QP_MAX_ACTIVE_STREAMS", "4"))
     except (TypeError, ValueError):
         value = 4
-    return max(1, min(MAX_CHANNELS, value))
+    return max(1, min(MAX_ACTIVE_STREAMS, value))
 
 
 def _active_count() -> int:
@@ -324,9 +325,9 @@ async def set_settings(request: Request):
         body = await request.json()
         limit = int(body.get("active_limit"))
     except Exception:
-        raise HTTPException(422, "active_limit must be an integer from 1 to 50.")
-    if not 1 <= limit <= MAX_CHANNELS:
-        raise HTTPException(422, "active_limit must be between 1 and 50.")
+        raise HTTPException(422, "active_limit must be an integer from 1 to 8.")
+    if not 1 <= limit <= MAX_ACTIVE_STREAMS:
+        raise HTTPException(422, "active_limit must be between 1 and 8.")
     with _LOCK:
         active = _active_count()
         if limit < active:
@@ -372,7 +373,7 @@ async def start_stream(request: Request):
                 return {"ok": True, "already_running": True, "stream": _session_status(existing)}
         active, limit = _active_count(), _active_limit()
         if active >= limit:
-            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). Raise the dashboard limit (maximum 50) only when your device and Gemini quota can sustain it.")
+            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). The hard active-worker maximum is 8; raise it gradually only when your device and Gemini quota can sustain it.")
         log_path = ROOT / f".multi_stream_{instance_id}.log"
         api_base = os.getenv("QUANT_PILOT_API_BASE", "http://127.0.0.1:8000").rstrip("/")
         command = [

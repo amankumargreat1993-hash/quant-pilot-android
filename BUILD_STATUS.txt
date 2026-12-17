@@ -1,24 +1,28 @@
-QUANT PILOT V5.6.0 BUILD STATUS
+QUANT PILOT V5.7.0 SOURCE RELEASE CANDIDATE
+Owner: Aman Kumar
 
-- Retains the original phone-first dashboard, single-stream monitor, direct YouTube ingest and NIFTY/BANKNIFTY DEMO paper engine.
-- Adds a 50-entry channel catalogue with a separate NIFTY/BANKNIFTY and MT5 dropdown. The one screenshot channel classified as both, Live Trading With Karol, appears in both categories.
-- Adds independent worker processes, audio/video/Gemini sessions, status, transcripts, decision state and JPEG frame previews for each running channel/category.
-- Includes 14 prefilled screenshot-derived channel/live URLs; the remaining entries stay editable with blank URL fields when a canonical URL could not be confirmed.
-- Adds an IC Markets MT5 symbol-specific AI review, operator approval queue and MQL5 Expert Advisor bridge for approved DEMO signals.
-- Real broker order submission remains hard-locked for Zerodha/Angel One and IC Markets MT5. The MQL5 EA has not been compiled in MetaEditor or forward-tested on an IC Markets DEMO terminal.
-- Default multi-stream concurrency is 4 for Android resource safety; the dashboard permits 1–50 after device/network/provider-capacity assessment.
+AUTOMATED CHECKS
+- Python compilation: PASS
+- Browser JS syntax: PASS
+- scripts/validate_source.sh: PASS
+- Unit/API test suite: 93 PASS
 
-VALIDATION IN THIS BUILD ENVIRONMENT
-- Python compilation passed for backend/*.py.
-- Node syntax validation passed for every backend/static/*.js file.
-- scripts/validate_source.sh passed.
-- All 30 Python unit/API tests passed.
-- FastAPI TestClient validates the 34-channel starter catalogue, 50-channel cap, concurrency setting, shared-channel categories, server-stored MT5 review, queue approval/rejection and isolated per-stream frames/status.
+IMPLEMENTED
+- Termux backend + phone browser dashboard
+- Direct YouTube ingest with yt-dlp + FFmpeg
+- Up to 50 saved channels, active worker limit 1–8 (default 4)
+- Isolated per-stream state and Gemini sessions
+- Presenter-authorized command ledger and reconnect duplicate suppression
+- NSE options Demo entries and paper lifecycle actions
+- MT5 exact-symbol presenter queue and manual Demo approval
+- SQLite integrity/backup safeguards
+- NSE/MT5 real order execution hard-locked
 
-NOT VALIDATED
-- No 50-stream real-device load test was performed.
-- No current user-authenticated Gemini/YouTube session was used in this environment.
-- No IC Markets terminal connection, MetaEditor compile, actual DEMO fill, protective stop/target, partial-fill, restart or reconnect test was performed.
-- No Android APK build or physical Moto G45 / Android 15 acceptance test was performed.
+NOT YET ACCEPTED EXTERNALLY
+- Windows MetaEditor compile and IC Markets Demo forward test
+- MT5 asynchronous/partial fill and restart/reconnect reconciliation
+- Physical Android 15/Termux/PWA install and background stability
+- Real API credentials/login, actual YouTube/Gemini streams
+- Month-long Demo test and strategy performance validation
 
-This source build is a development/test handoff, not a real-money production release. See VALIDATION_REPORT.md and MULTI_STREAMS_ICMARKETS_MT5.md.
+This is a tested source release candidate, not production-certified. Do not enable real trading or unattended MT5 execution.

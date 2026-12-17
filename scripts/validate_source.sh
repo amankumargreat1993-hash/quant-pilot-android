@@ -2,41 +2,28 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-python -m py_compile backend/main.py
-node --check backend/static/live-monitor.js
-node --check backend/static/capture-preview.js
-node --check backend/static/app.js
-node --check backend/static/monitor.js
 
-# Model/API contracts for the browser monitor and native capture companion.
-grep -q 'gemini-3.8-live' backend/.env.example
-grep -q 'gemini-3.8-flash' backend/.env.example
-grep -q "responseModalities: \['AUDIO'\]" backend/static/live-monitor.js
-grep -q 'outputAudioTranscription: {}' backend/static/live-monitor.js
-grep -q "mediaResolution: 'MEDIA_RESOLUTION_HIGH'" backend/static/live-monitor.js
-grep -q 'gemini-3.8-live' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
-grep -q 'inputAudioTranscription' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
-grep -q 'requestStructuredReview' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
-grep -q '/api/analyze-stream' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
-grep -q 'MEDIA_RESOLUTION_HIGH' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
-grep -q 'FOREGROUND_SERVICE_MEDIA_PROJECTION' android_native_capture/app/src/main/AndroidManifest.xml
-grep -q 'FOREGROUND_SERVICE_MICROPHONE' android_native_capture/app/src/main/AndroidManifest.xml
-grep -q 'LIVE_ORDERS_ENABLED' backend/main.py
-grep -q 'maybe_auto_execute' backend/main.py
-grep -q '/api/live/kill' backend/main.py
-grep -q '/api/capture/frame' backend/main.py
-grep -q '/api/capture/latest-frame.jpg' backend/main.py
-grep -q 'uploadDashboardFrame' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
-grep -q 'latestCapturedFrame' backend/static/index.html
-! grep -q "responseModalities: \['TEXT'\]" backend/static/live-monitor.js
-! grep -q 'proactivity: {proactiveVideo: true}' backend/static/live-monitor.js
-! grep -q 'outputAudioTranscription' android_native_capture/app/src/main/java/ai/sumedhhkumar/quantpilot/CaptureService.java
+python -m py_compile backend/*.py tests/*.py
+for file in backend/static/*.js; do node --check "$file"; done
 
-python -m py_compile backend/multi_stream_manager.py backend/mt5_stream_review.py backend/mt5_bridge.py backend/stream_ingest.py
-node --check backend/static/multi-streams.js
-grep -q 'max_channels.*MAX_CHANNELS' backend/multi_stream_manager.py
+# Release/safety contracts. These checks deliberately test the current direct
+# ingest and presenter-only workflow, not the retired Android screen-capture UI.
+grep -q 'REAL_EXECUTION_RELEASED = False' backend/main.py
 grep -q 'MT5_REAL_EXECUTION_RELEASED = False' backend/mt5_bridge.py
-grep -q 'InpEnableRealTrading = false' mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5
-grep -q 'multi-streams' backend/static/index.html
+grep -q 'pattern="\^DEMO\$"' backend/main.py
+grep -q 'source_instruction_id' backend/mt5_bridge.py
+grep -q "p.status='VALIDATED'" backend/mt5_bridge.py
+grep -q 'MAX_ACTIVE_STREAMS = 8' backend/multi_stream_manager.py
+grep -q 'MAX_CHANNELS = 50' backend/multi_stream_manager.py
+grep -q 'disabled-direct-stream-ingest-only' backend/main.py
+grep -q 'presenter_instruction_id' backend/mt5_bridge.py
+grep -q 'Queue presenter call for MT5 DEMO' backend/static/multi-streams.js
+grep -q 'No trade sent yet' backend/static/multi-streams.js
+! grep -q 'Raise the dashboard limit (maximum 50)' backend/multi_stream_manager.py
 
-echo 'Source validation passed (Python + browser JS syntax + multi-stream/MT5 safety assertions).'
+# Runtime secrets/state must remain ignored.
+grep -q '^backend/.multi_stream_secret$' .gitignore
+grep -q '^backend/.mt5_bridge_secret$' .gitignore
+grep -q '^.env$' .gitignore
+
+echo 'Source validation passed (Python, all browser JS, presenter authority, Demo lock and multi-stream limits).'

@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from multi_stream_manager import mt5_review_for_session
+from presenter_instruction_store import (get_instruction, init_store as init_presenter_store, transition_instruction)
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "quant_pilot_demo.sqlite3"
@@ -57,17 +58,22 @@ def init_mt5_bridge_db() -> None:
     with _db() as connection:
         connection.execute("""CREATE TABLE IF NOT EXISTS mt5_signal_queue (
             id TEXT PRIMARY KEY, source_session_id TEXT NOT NULL, channel_name TEXT NOT NULL,
-            symbol TEXT NOT NULL, direction TEXT NOT NULL, entry REAL NOT NULL,
+            presenter_instruction_id TEXT, symbol TEXT NOT NULL, direction TEXT NOT NULL, entry REAL NOT NULL,
             stop_loss REAL NOT NULL, target REAL NOT NULL, confidence INTEGER NOT NULL,
             mode TEXT NOT NULL DEFAULT 'DEMO', status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, claimed_at REAL,
             claimed_by TEXT, result_json TEXT
         )""")
+        queue_columns = {row[1] for row in connection.execute("PRAGMA table_info(mt5_signal_queue)").fetchall()}
+        if "presenter_instruction_id" not in queue_columns:
+            connection.execute("ALTER TABLE mt5_signal_queue ADD COLUMN presenter_instruction_id TEXT")
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_mt5_queue_presenter_instruction ON mt5_signal_queue(presenter_instruction_id) WHERE presenter_instruction_id IS NOT NULL")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_mt5_signal_queue_status ON mt5_signal_queue(status, created_at)")
         connection.execute("""CREATE TABLE IF NOT EXISTS mt5_bridge_status (
             id INTEGER PRIMARY KEY CHECK(id=1), terminal_login TEXT, terminal_server TEXT,
             account_mode TEXT, symbol TEXT, last_seen REAL, last_result TEXT
         )""")
+    init_presenter_store(DB_PATH)
 
 
 def _bridge_token() -> str:
@@ -133,57 +139,73 @@ def mt5_signals():
 
 @router.post("/signals")
 async def create_mt5_signal(request: Request):
+    """Create a Demo approval item from an explicit validated presenter ENTRY.
+
+    AI review results are deliberately not an authorization source for this
+    route. All tradable fields come from the persistent presenter instruction.
+    """
     init_mt5_bridge_db()
     try:
         body = await request.json()
     except Exception:
-        raise HTTPException(400, "Expected a JSON MT5 signal.")
-    session_id = str(body.get("source_session_id") or "")[:80]
-    if len(session_id) < 8:
-        raise HTTPException(422, "Source stream session is required.")
-    # The queue reads the review saved by the authenticated worker, not arbitrary
-    # browser JSON. This prevents changing symbol, prices or confidence in DevTools.
-    source = mt5_review_for_session(session_id)
-    if not source:
-        raise HTTPException(409, "No fresh server-stored MT5 review exists for this stream. Wait for its next AI review.")
-    review = source["review"]
-    signal_data = review.get("signal") if isinstance(review.get("signal"), dict) else None
-    if (review.get("decision") != "REVIEW_SIGNAL" or review.get("current_call") is not True or
-            not isinstance(signal_data, dict)):
-        raise HTTPException(422, "Only the stream's validated current REVIEW_SIGNAL can enter the MT5 approval queue.")
-    symbol = str(signal_data.get("symbol") or "").strip().upper()
-    direction = str(signal_data.get("direction") or "").strip().upper()
-    if not symbol or len(symbol) > 24 or direction not in {"BUY", "SELL"}:
-        raise HTTPException(422, "The server-stored MT5 review has no valid symbol and BUY/SELL direction.")
+        raise HTTPException(400, "Expected a JSON MT5 presenter instruction reference.")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected a JSON object with the presenter instruction reference.")
+    instruction_id = str(body.get("source_instruction_id") or "").strip()
+    session_id = str(body.get("source_session_id") or "").strip()[:80]
+    if not instruction_id or len(instruction_id) > 80 or len(session_id) < 8:
+        raise HTTPException(422, "Exact presenter instruction ID and stream session are required.")
+    instruction = get_instruction(instruction_id, DB_PATH)
+    if not instruction:
+        raise HTTPException(404, "Presenter instruction does not exist in the durable ledger.")
+    if instruction.get("session_id") != session_id:
+        raise HTTPException(409, "Presenter instruction does not belong to this stream session.")
+    if (instruction.get("status") != "VALIDATED" or instruction.get("market_type") != "MT5" or
+            instruction.get("command_type") != "ENTRY"):
+        raise HTTPException(422, "Only a VALIDATED MT5 presenter ENTRY can enter the Demo approval queue.")
     try:
-        entry, stop, target = (float(signal_data[key]) for key in ("entry", "stop_loss", "target"))
-        confidence = max(0, min(100, int(review.get("confidence") or 0)))
+        command = json.loads(instruction.get("payload_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        raise HTTPException(422, "Stored presenter instruction payload is unreadable.")
+    if (command.get("valid") is not True or command.get("status") != "VALIDATED" or
+            command.get("command_type") != "ENTRY" or command.get("market_type") != "MT5"):
+        raise HTTPException(422, "Presenter instruction failed the stored validation gate.")
+    symbol = str(command.get("symbol") or "").strip().upper()
+    expected_symbol = str(instruction.get("source_asset") or "").strip().upper()
+    direction = str(command.get("direction") or "").strip().upper()
+    if not symbol or len(symbol) > 24 or symbol != expected_symbol or direction not in {"BUY", "SELL"}:
+        raise HTTPException(422, "Exact presenter symbol and BUY/SELL direction are required.")
+    try:
+        entry, stop, target = (float(command[key]) for key in ("entry_price", "stop_loss", "target"))
+        confidence = max(0, min(100, int(instruction.get("command_confidence") or 0)))
     except (ValueError, TypeError, KeyError):
-        raise HTTPException(422, "The server-stored MT5 review has incomplete numeric prices.")
+        raise HTTPException(422, "Presenter instruction has incomplete numeric prices.")
     prices_finite = all(math.isfinite(value) and value > 0 for value in (entry, stop, target))
     valid_geometry = prices_finite and (stop < entry < target if direction == "BUY" else target < entry < stop)
-    if not valid_geometry:
-        raise HTTPException(422, "Invalid price geometry. BUY requires SL < entry < target; SELL requires target < entry < SL.")
-    if confidence < 90:
-        raise HTTPException(422, "The server-stored review confidence is below 90%.")
+    if not valid_geometry or confidence < 90:
+        raise HTTPException(422, "Presenter entry geometry or extraction confidence is insufficient.")
+
+    # Session metadata is used only for the display label; never for prices or
+    # authorization. The presenter instruction is the sole source of trade data.
+    source = mt5_review_for_session(session_id)
+    channel_name = source["channel_name"] if source else "MT5 presenter stream"
     signal_id = uuid.uuid4().hex
     now = _now()
-    channel_name = source["channel_name"]
     with _db() as connection:
-        duplicate = connection.execute("""SELECT id FROM mt5_signal_queue
-            WHERE source_session_id=? AND symbol=? AND direction=? AND entry=?
-              AND status IN ('PENDING_APPROVAL','APPROVED','CLAIMED','EXECUTED','PLACED')
-              AND created_at >= ? LIMIT 1""",
-            (session_id, symbol, direction, entry,
-             datetime.fromtimestamp(time.time() - 120, timezone.utc).isoformat())).fetchone()
+        connection.execute("BEGIN IMMEDIATE")
+        duplicate = connection.execute(
+            "SELECT id,status FROM mt5_signal_queue WHERE presenter_instruction_id=? LIMIT 1",
+            (instruction_id,),
+        ).fetchone()
         if duplicate:
-            return {"ok": True, "duplicate": True, "signal_id": duplicate["id"], "status": "DUPLICATE_PENDING"}
+            return {"ok": True, "duplicate": True, "signal_id": duplicate["id"], "status": duplicate["status"]}
         connection.execute("""INSERT INTO mt5_signal_queue
-            (id,source_session_id,channel_name,symbol,direction,entry,stop_loss,target,confidence,mode,status,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,'DEMO','PENDING_APPROVAL',?,?)""",
-            (signal_id, session_id, channel_name, symbol, direction,
+            (id,source_session_id,channel_name,presenter_instruction_id,symbol,direction,entry,stop_loss,target,confidence,mode,status,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,'DEMO','PENDING_APPROVAL',?,?)""",
+            (signal_id, session_id, channel_name, instruction_id, symbol, direction,
              entry, stop, target, confidence, now, now))
-    return {"ok": True, "signal_id": signal_id, "status": "PENDING_APPROVAL", "mode": "DEMO"}
+    return {"ok": True, "signal_id": signal_id, "status": "PENDING_APPROVAL", "mode": "DEMO",
+            "presenter_instruction_id": instruction_id}
 
 
 @router.post("/signals/{signal_id}/approve")
@@ -235,7 +257,12 @@ def bridge_next(request: Request, symbol: str, account_mode: str = "DEMO", termi
         # Recover a claim abandoned by an EA/terminal crash after a short lease.
         connection.execute("UPDATE mt5_signal_queue SET status='APPROVED',claimed_at=NULL,claimed_by=NULL,updated_at=? WHERE status='CLAIMED' AND claimed_at<?", (_now(), time.time() - 60))
         connection.execute("UPDATE mt5_signal_queue SET status='EXPIRED',updated_at=? WHERE status='APPROVED' AND created_at<?", (_now(), datetime.fromtimestamp(time.time() - 120, timezone.utc).isoformat()))
-        row = connection.execute("SELECT * FROM mt5_signal_queue WHERE status='APPROVED' AND mode='DEMO' AND symbol=? AND created_at>=? ORDER BY created_at LIMIT 1", (symbol, datetime.fromtimestamp(time.time() - 120, timezone.utc).isoformat())).fetchone()
+        row = connection.execute("""SELECT q.* FROM mt5_signal_queue q
+            JOIN presenter_instructions p ON p.id=q.presenter_instruction_id
+            WHERE q.status='APPROVED' AND q.mode='DEMO' AND q.symbol=? AND q.created_at>=?
+              AND p.status='VALIDATED' AND p.market_type='MT5' AND p.command_type='ENTRY'
+            ORDER BY q.created_at LIMIT 1""",
+            (symbol, datetime.fromtimestamp(time.time() - 120, timezone.utc).isoformat())).fetchone()
         if not row:
             return PlainTextResponse("EMPTY")
         claim_owner = f"{terminal_login[:40]}@{terminal_server[:40]}"
@@ -255,20 +282,62 @@ async def bridge_result(request: Request):
         body = await request.json()
     except Exception:
         raise HTTPException(400, "Expected bridge result JSON.")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected a JSON object for the bridge result.")
     signal_id = str(body.get("signal_id") or "")
     status = str(body.get("status") or "").upper()
     allowed = {"EXECUTED", "FAILED", "SKIPPED", "PLACED"}
     if status not in allowed:
         raise HTTPException(422, "Unknown MT5 bridge result status.")
+    ticket = body.get("ticket") or body.get("deal_ticket") or body.get("order_ticket")
+    if status == "EXECUTED" and not ticket:
+        raise HTTPException(422, "EXECUTED requires a terminal ticket or deal receipt.")
     safe_result = {key: body.get(key) for key in ("status", "ticket", "order_ticket", "deal_ticket", "volume", "fill_price", "retcode", "message", "terminal_login", "terminal_server")}
     encoded = json.dumps(safe_result, ensure_ascii=False)
     with _db() as connection:
-        row = connection.execute("SELECT id FROM mt5_signal_queue WHERE id=? AND status='CLAIMED'", (signal_id,)).fetchone()
+        row = connection.execute("""SELECT id,presenter_instruction_id,status,symbol FROM mt5_signal_queue
+            WHERE id=? AND status IN ('CLAIMED','PLACED')""", (signal_id,)).fetchone()
         if not row:
-            raise HTTPException(409, "Signal was not claimed or has already been finalized.")
-        # PLACED is not an execution/fill confirmation. Preserve that state so
-        # the dashboard cannot display an unfilled broker request as a position.
-        connection.execute("UPDATE mt5_signal_queue SET status=?,result_json=?,updated_at=? WHERE id=?",
-                           ("EXECUTED" if status == "EXECUTED" else status, encoded, _now(), signal_id))
+            raise HTTPException(409, "Signal was not claimed, is already finalized, or does not exist.")
+        current_status = str(row["status"])
+        if current_status == "PLACED" and status == "PLACED":
+            # Keep accepted-but-unfilled requests visible as PLACED; never call
+            # them positions or release them to the EA a second time.
+            connection.execute("UPDATE mt5_signal_queue SET result_json=?,updated_at=? WHERE id=? AND status='PLACED'",
+                               (encoded, _now(), signal_id))
+        else:
+            connection.execute("UPDATE mt5_signal_queue SET status=?,result_json=?,updated_at=? WHERE id=? AND status IN ('CLAIMED','PLACED')",
+                               ("EXECUTED" if status == "EXECUTED" else status, encoded, _now(), signal_id))
         connection.execute("UPDATE mt5_bridge_status SET last_result=? WHERE id=1", (status,))
+        instruction_id = str(row["presenter_instruction_id"] or "")
+
+    # Reflect terminal-confirmed state in the durable presenter ledger. A PLACED
+    # request means in-progress, not filled. Final EXECUTED requires a ticket.
+    if instruction_id:
+        try:
+            instruction = get_instruction(instruction_id, DB_PATH) or {}
+            existing_status = str(instruction.get("status") or "")
+            if status == "PLACED" and existing_status == "VALIDATED":
+                transition_instruction(instruction_id, "EXECUTING",
+                    reason="IC Markets terminal accepted the Demo order request; fill confirmation is pending.",
+                    db_path=DB_PATH, expected_statuses=("VALIDATED",))
+            elif status == "EXECUTED":
+                if existing_status == "VALIDATED":
+                    transition_instruction(instruction_id, "EXECUTING",
+                        reason="IC Markets Demo position receipt received.", db_path=DB_PATH,
+                        expected_statuses=("VALIDATED",))
+                transition_instruction(instruction_id, "EXECUTED",
+                    reason="IC Markets terminal reported a Demo execution receipt.",
+                    execution_receipt={"ticket": str(ticket), "mode": "DEMO", "symbol": str(row["symbol"])},
+                    db_path=DB_PATH, expected_statuses=("EXECUTING",))
+            elif status in {"FAILED", "SKIPPED"} and existing_status in {"VALIDATED", "EXECUTING"}:
+                transition_instruction(instruction_id, "WAITING",
+                    reason=str(body.get("message") or f"MT5 terminal {status.lower()} the signal.")[:500],
+                    db_path=DB_PATH, expected_statuses=(existing_status,))
+        except HTTPException:
+            raise
+        except Exception:
+            # Queue result is still saved; the discrepancy will remain visible
+            # rather than being upgraded to an invented successful receipt.
+            pass
     return {"ok": True, "signal_id": signal_id, "status": status}

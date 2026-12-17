@@ -1,10 +1,10 @@
-/* Isolated dashboard controls for up to 50 YouTube channels / stream instances. */
+/* Isolated dashboard controls for up to 50 saved channels and 8 active stream instances. */
 (() => {
   const $ = id => document.getElementById(id);
   const required = ['multiMarket','multiChannel','multiUrl','multiStart','multiStop','multiStopAll','multiStreamList'];
   if (!required.every(id => $(id))) return;
 
-  const state = {channels: [], streams: [], selectedChannel: '', market: 'NSE_OPTIONS', busy: false, queueBusy: false, expandedFrames: new Set()};
+  const state = {channels: [], streams: [], instructions: [], selectedChannel: '', market: 'NSE_OPTIONS', busy: false, queueBusy: false, expandedFrames: new Set()};
   const api = async (path, options = {}) => {
     const response = await fetch(path, {
       cache: 'no-store',
@@ -103,8 +103,14 @@
       const link = document.createElement('a'); link.className = 'link'; link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open YouTube';
       actions.appendChild(link);
     }
-    if (market === 'MT5' && item?.last_review?.decision === 'REVIEW_SIGNAL' && item.last_review?.current_call === true) {
-      actions.appendChild(button('Queue for MT5 demo', 'primary', 'queue', {streamId:item.stream_id}));
+    const presenterEntry = market === 'MT5'
+      ? state.instructions.find(instruction => instruction.session_id === item?.stream_id &&
+          instruction.market_type === 'MT5' && instruction.command_type === 'ENTRY' && instruction.status === 'VALIDATED')
+      : null;
+    if (presenterEntry) {
+      actions.appendChild(button('Queue presenter call for MT5 DEMO', 'primary', 'queue', {
+        streamId:item.stream_id, instructionId:presenterEntry.id
+      }));
     }
     actions.appendChild(button('Remove', 'secondary', 'remove', {channelId:channel.id}));
     card.appendChild(actions);
@@ -128,7 +134,7 @@
       const [queue, bridge] = await Promise.all([api('/api/mt5/signals'), api('/api/mt5/status')]);
       const host = $('mt5SignalQueue'); host.replaceChildren();
       const counts = queue.signals.length;
-      if (!counts) host.appendChild(node('div','hint','No MT5 signals queued. A high-confidence current call will appear here after you choose “Queue for MT5 demo”.'));
+      if (!counts) host.appendChild(node('div','hint','No MT5 signals queued. Only a validated presenter ENTRY can be queued; AI review cards are advisory only.'));
       queue.signals.forEach(item => {
         const box = node('div','mt5-queue-item');
         box.appendChild(node('b','',`${item.symbol} ${item.direction} · ${item.status} · ${item.mode}`));
@@ -157,9 +163,10 @@
     if (state.busy) return;
     state.busy = true;
     try {
-      const [catalog, status] = await Promise.all([api('/api/multi-streams/catalog'), api('/api/multi-streams/status')]);
+      const [catalog, status, ledger] = await Promise.all([api('/api/multi-streams/catalog'), api('/api/multi-streams/status'), api('/api/presenter/instructions?limit=100')]);
       state.channels = catalog.channels || [];
       state.streams = status.streams || [];
+      state.instructions = ledger.instructions || [];
       const old = $('multiChannel').value;
       renderChannelSelect();
       if (old && $('multiChannel').querySelector(`option[value="${CSS.escape(old)}"]`)) $('multiChannel').value = old;
@@ -211,7 +218,7 @@
     catch(error){setMessage(error.message);}
   });
   $('multiActiveLimit').addEventListener('change', async () => {
-    const value = Math.max(1,Math.min(50,Number($('multiActiveLimit').value||4)));
+    const value = Math.max(1,Math.min(8,Number($('multiActiveLimit').value||4)));
     $('multiActiveLimit').value=String(value);
     try { const result = await api('/api/multi-streams/settings',{method:'POST',body:JSON.stringify({active_limit:value})}); setMessage(`Concurrent limit set to ${result.active_limit}.`); await refreshAll(); }
     catch(error){setMessage(error.message);}
@@ -239,10 +246,12 @@
       if(action==='remove') { if(!confirm('Remove this saved channel?')) return; await api(`/api/multi-streams/channels/${encodeURIComponent(control.dataset.channelId)}`,{method:'DELETE'}); setMessage('Channel removed.'); await refreshAll(); return; }
       if(action==='queue') {
         const stream=state.streams.find(item=>item.stream_id===control.dataset.streamId);
-        const review=stream?.last_review; if(!review?.signal) throw new Error('No validated MT5 review is available.');
-        const payload={source_session_id:stream.stream_id,channel_name:stream.channel_name,signal:review.signal,confidence:review.confidence,current_call:review.current_call};
+        const instruction=state.instructions.find(item=>item.id===control.dataset.instructionId &&
+          item.session_id===control.dataset.streamId && item.status==='VALIDATED' && item.command_type==='ENTRY' && item.market_type==='MT5');
+        if(!stream || !instruction) throw new Error('The exact validated MT5 presenter instruction is no longer available. Refresh the stream and review the ledger.');
+        const payload={source_session_id:stream.stream_id,source_instruction_id:instruction.id};
         const result=await api('/api/mt5/signals',{method:'POST',body:JSON.stringify(payload)});
-        setMessage(`MT5 signal sent to approval queue (${result.signal_id.slice(0,8)}). No trade sent yet.`); await refreshQueue();
+        setMessage(`Presenter instruction sent to MT5 DEMO approval queue (${result.signal_id.slice(0,8)}). No trade sent yet.`); await refreshQueue();
       }
     } catch(error){setMessage(error.message);}
   });

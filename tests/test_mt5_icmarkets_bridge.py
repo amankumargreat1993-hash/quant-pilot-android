@@ -67,7 +67,7 @@ class MT5ReviewValidationTests(unittest.TestCase):
                 mt5_bridge.init_mt5_bridge_db()
                 with mt5_bridge._db() as connection:
                     columns = {row[1] for row in connection.execute("PRAGMA table_info(mt5_signal_queue)")}
-                self.assertTrue({"id", "symbol", "direction", "entry", "stop_loss", "target", "mode", "status"}.issubset(columns))
+                self.assertTrue({"id", "source_session_id", "presenter_instruction_id", "symbol", "direction", "entry", "stop_loss", "target", "mode", "status"}.issubset(columns))
 
 
 if __name__ == "__main__":

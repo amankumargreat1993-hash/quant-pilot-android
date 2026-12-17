@@ -8,6 +8,7 @@ sys.path.insert(0, str(BACKEND))
 from stream_ingest import (  # noqa: E402
     AUDIO_CHUNK_BYTES,
     build_gemini_setup,
+    build_transcript_identity,
     ffmpeg_headers,
     pop_mjpeg_frame,
     source_asset_matches,
@@ -36,6 +37,14 @@ class StreamIngestHelpersTest(unittest.TestCase):
         self.assertTrue(source_asset_matches("NIFTY", "NIFTY"))
         self.assertFalse(source_asset_matches("XAUUSD", "NIFTY"))
         self.assertTrue(source_asset_matches("nifty", "NIFTY"))
+
+    def test_ingest_segment_id_matches_backend_validator_for_punctuation_and_hindi(self):
+        from presenter_commands import make_segment_id
+        text = "Buy NIFTY 25,000 CE NOW!\u0939\u093e\u0902"
+        metadata = build_transcript_identity("session-123456", 7, 1765944000000, text)
+        self.assertEqual(metadata["source_segment_id"],
+                         make_segment_id("session-123456", 7, 1765944000000, text))
+        self.assertEqual(len(metadata["segment_sha256"]), 64)
 
     def test_gemini_setup_matches_existing_live_proxy_protocol(self):
         setup = build_gemini_setup("gemini-3.8-live", "XAUUSD", "NIFTY")
@@ -70,11 +79,15 @@ class StreamIngestHelpersTest(unittest.TestCase):
         source = main_file.read_text(encoding="utf-8")
         self.assertIn('capture_source: str = Field(default="ANDROID_SCREEN"', source)
         self.assertIn('REAL_EXECUTION_RELEASED = False', source)
-        self.assertIn('if direct_stream and not asset_match:', source)
-        self.assertIn('if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":', source)
-        self.assertIn('execution = auto_execute_demo_stream(signal, confidence, body, missing, contradictions)', source)
-        self.assertIn('REAL mode is read-only; live automated execution is hard-locked in this release.', source)
-        self.assertIn('if not asset_match:\n            decision = "NO_TRADE"', source)
+        # The general AI reviewer is advisory only. Demo execution is wired
+        # only through the separately authenticated presenter-command path.
+        self.assertIn('AI reviewer is advisory only. Execution requires a separate explicit, current, validated presenter instruction', source)
+        self.assertIn('async def process_presenter_segment', source)
+        self.assertIn('validate_presenter_command(', source)
+        self.assertIn('auto_execute_demo_stream(signal, int(validated.get("command_confidence") or 0), body, [], [], instruction_id)', source)
+        self.assertIn('REAL_EXECUTION_RELEASED = False', source)
+        self.assertIn('if not live_orders_enabled():', source)
+        self.assertNotIn('if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":', source)
 
 
 if __name__ == "__main__":

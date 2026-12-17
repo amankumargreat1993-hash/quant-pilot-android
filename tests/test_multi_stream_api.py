@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import main  # noqa: E402
 import multi_stream_manager  # noqa: E402
 import mt5_bridge  # noqa: E402
+from presenter_instruction_store import record_instruction  # noqa: E402
 
 
 class MultiStreamApiTests(unittest.TestCase):
@@ -21,7 +22,7 @@ class MultiStreamApiTests(unittest.TestCase):
             patches = [
                 patch.object(main, "DB_PATH", temp / "quant-pilot.sqlite3"),
                 patch.object(main, "init_db", lambda: None),
-                patch.object(mt5_bridge, "DB_PATH", temp / "mt5.sqlite3"),
+                patch.object(mt5_bridge, "DB_PATH", temp / "quant-pilot.sqlite3"),
                 patch.object(multi_stream_manager, "RUNTIME_CATALOG", temp / "channels.json"),
                 patch.object(multi_stream_manager, "RUNTIME_SETTINGS", temp / "settings.json"),
                 patch.object(multi_stream_manager, "STREAM_INTERNAL_TOKEN", "test-internal-worker-token"),
@@ -37,9 +38,11 @@ class MultiStreamApiTests(unittest.TestCase):
                     self.assertEqual(catalog.json()["count"], 34)
                     self.assertEqual(catalog.json()["max_channels"], 50)
 
-                    limit = client.post("/api/multi-streams/settings", json={"active_limit": 50})
+                    limit = client.post("/api/multi-streams/settings", json={"active_limit": 8})
                     self.assertEqual(limit.status_code, 200)
-                    self.assertEqual(limit.json()["active_limit"], 50)
+                    self.assertEqual(limit.json()["active_limit"], 8)
+                    excessive = client.post("/api/multi-streams/settings", json={"active_limit": 9})
+                    self.assertEqual(excessive.status_code, 422)
 
                     added = client.post("/api/multi-streams/channels", json={
                         "name": "My new shared channel", "categories": "BOTH", "url": "",
@@ -60,22 +63,41 @@ class MultiStreamApiTests(unittest.TestCase):
                         "channel_name": "Test MT5 channel", "status": "LIVE",
                         "last_review": trusted_review, "last_review_at": time.time(),
                     }
-                    candidate = {
-                        "source_session_id": candidate_session, "channel_name": "Tampered client label",
-                        "signal": {"symbol": "FAKE", "direction": "BUY", "entry": 1,
-                                   "stop_loss": 0.5, "target": 2},
-                        "confidence": 100, "current_call": True,
+                    # AI review alone is not sufficient to enter the execution queue.
+                    review_only = client.post("/api/mt5/signals", json={
+                        "source_session_id": candidate_session,
+                    })
+                    self.assertEqual(review_only.status_code, 422)
+
+                    command = {
+                        "session_id": candidate_session, "source_segment_id": "a" * 64,
+                        "source_timestamp": "2026-12-17T04:00:00+00:00", "market_type": "MT5",
+                        "source_asset": "XAUUSD", "command_type": "ENTRY", "command_confidence": 96,
+                        "status": "VALIDATED", "valid": True, "explicit": True, "current": True,
+                        "ambiguous": False, "contradictions": [], "evidence": ["Buy XAUUSD at 2000"],
+                        "fingerprint": "f" * 64, "symbol": "XAUUSD", "direction": "BUY",
+                        "entry_price": 2000, "stop_loss": 1990, "target": 2020,
                     }
+                    instruction = record_instruction(command, mt5_bridge.DB_PATH)["instruction"]
+                    candidate = {"source_session_id": candidate_session,
+                                 "source_instruction_id": instruction["id"]}
                     forged = client.post("/api/mt5/signals", json={
-                        **candidate, "source_session_id": "fake-nse-session-0001",
+                        "source_session_id": "fake-nse-session-0001",
+                        "source_instruction_id": instruction["id"],
                     })
                     self.assertEqual(forged.status_code, 409)
+                    unknown = client.post("/api/mt5/signals", json={
+                        "source_session_id": candidate_session,
+                        "source_instruction_id": "unknown-instruction-id",
+                    })
+                    self.assertEqual(unknown.status_code, 404)
                     created = client.post("/api/mt5/signals", json=candidate)
                     self.assertEqual(created.status_code, 200)
                     signal_id = created.json()["signal_id"]
                     listed_signal = client.get("/api/mt5/signals").json()["signals"][0]
                     self.assertEqual(listed_signal["symbol"], "XAUUSD")
                     self.assertEqual(listed_signal["channel_name"], "Test MT5 channel")
+                    self.assertEqual(listed_signal["presenter_instruction_id"], instruction["id"])
 
                     duplicate = client.post("/api/mt5/signals", json=candidate)
                     self.assertEqual(duplicate.status_code, 200)
@@ -110,6 +132,19 @@ class MultiStreamApiTests(unittest.TestCase):
                     queue_after_placed = client.get("/api/mt5/signals").json()
                     queued_item = next(row for row in queue_after_placed["signals"] if row["id"] == signal_id)
                     self.assertEqual(queued_item["status"], "PLACED")
+                    pending_instruction = client.get("/api/presenter/instructions?limit=10").json()["instructions"]
+                    queued_ledger = next(row for row in pending_instruction if row["id"] == instruction["id"])
+                    self.assertEqual(queued_ledger["status"], "EXECUTING")
+                    final_fill = client.post("/api/mt5/bridge/result", headers=bridge_headers, json={
+                        "signal_id": signal_id, "status": "EXECUTED", "ticket": 987655,
+                        "volume": 0.01, "fill_price": 2000.2, "retcode": 10009,
+                        "message": "Demo fill confirmed with protective stops.",
+                    })
+                    self.assertEqual(final_fill.status_code, 200)
+                    final_queue_item = next(row for row in client.get("/api/mt5/signals").json()["signals"] if row["id"] == signal_id)
+                    self.assertEqual(final_queue_item["status"], "EXECUTED")
+                    final_ledger = next(row for row in client.get("/api/presenter/instructions?limit=10").json()["instructions"] if row["id"] == instruction["id"])
+                    self.assertEqual(final_ledger["status"], "EXECUTED")
 
                     bridge_status = client.get("/api/mt5/status")
                     self.assertEqual(bridge_status.status_code, 200)

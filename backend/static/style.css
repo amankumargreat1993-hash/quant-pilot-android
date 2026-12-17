@@ -62,3 +62,6 @@
 .mt5-queue-item b{font-size:12px}
 .mt5-queue-item .hint{margin-top:4px}
 @media(max-width:420px){.multi-actions{grid-template-columns:1fr 1fr}.multi-actions #multiStart{grid-column:1/-1}.multi-stream-top{align-items:flex-start}}
+
+/* Durable presenter-command audit list. */
+.instruction-list{display:grid;gap:10px}.instruction-item{border:1px solid var(--line,#263244);border-radius:12px;padding:12px;background:rgba(120,140,170,.04)}.instruction-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.instruction-item p{margin:7px 0 0;overflow-wrap:anywhere}.instruction-executed{background:#123d2c;color:#9be7bf}.instruction-waiting,.instruction-received,.instruction-validated{background:#3b3217;color:#f3d98c}.instruction-rejected,.instruction-cancelled,.instruction-error{background:#451e25;color:#ffb0ba}

@@ -1,24 +1,12 @@
-QUANT PILOT V5.4.0 — PHONE CAPTURE QUICK START
+LEGACY CAPTURE COMPANION — NOT USED IN QUANT PILOT V5.7.0
 
-IMPORTANT: ChatGPT cannot start the app on your phone or approve Android's screen-sharing dialog. You must do those steps on the Moto G45.
+The current system does not use Android screen capture or microphone capture. Do not follow this legacy guide for the active project.
 
-1. Start the Termux backend first. Keep it running at http://127.0.0.1:8000.
-2. Install QUANT PILOT Capture APK version 1.2.0. The older APK does not send the new heartbeat/preview information.
-3. Open QUANT PILOT Capture.
-4. Paste one specific YouTube LIVE/video Share URL. Select DEMO first, select Zerodha or Angel One as broker context, choose NIFTY or BANKNIFTY.
-5. Tap START MONITORING. Allow microphone permission and approve Android's screen-sharing prompt. When Android offers a choice, choose Entire screen if you need to follow the YouTube app after it opens.
-6. The companion opens the YouTube link. Press Play and keep the app's capture notification visible. Hide private notifications before sharing the entire screen.
-7. Open Chrome -> http://127.0.0.1:8000. The “Latest captured screen frame” panel should show CAPTURE LIVE, a real image and a received timestamp.
-8. For troubleshooting, open http://127.0.0.1:8000/api/capture/status.
+Use the current direct-ingest workflow instead:
+1. Start Termux backend from the project root: bash scripts/start_backend.sh
+2. Open http://127.0.0.1:8000 in Chrome.
+3. Select a saved channel and market category from Multi-channel live monitor.
+4. QUANT PILOT uses yt-dlp + FFmpeg in Termux to ingest publicly accessible YouTube audio/video.
+5. Use the dashboard to stop one stream or all streams.
 
-STATUS MEANINGS
-- NO_COMPANION_HEARTBEAT: the native app has not contacted this backend. Start the backend and new companion APK.
-- COMPANION_ONLINE_NO_FRESH_FRAME: the app heartbeat arrived but no JPEG frame has reached the backend. Check screen approval and YouTube visibility.
-- captured_frames > uploaded_frames: Android captured a frame but upload did not succeed; check backend address and Termux log.
-- CAPTURE_LIVE: a genuine JPEG from Android MediaProjection reached the backend within 3.5 seconds.
-- FRAME_STALE / COMPANION_OFFLINE: capture stopped or the last frame is old. Restart monitoring and re-approve screen capture.
-
-Capture samples about one frame per second, resizes to a maximum 1920-pixel side and JPEG quality 85. This is not pixel-perfect or full-frame-rate recording. Gemini Live video understanding is limited to 1 FPS; brief price changes may be missed. Protected/DRM video may appear black. Audio playback capture may be blocked by the source app; if so, the companion falls back to the phone microphone, so play through the speaker and avoid headphones.
-
-DEMO = simulated positions and virtual capital.
-REAL ACCOUNT = read-only broker login, funds, positions, contracts and quotes; no API orders. Never treat AI output as a guaranteed signal.
+The old native app source remains only for compatibility with earlier installations and is not a dependency of V5.7.0.

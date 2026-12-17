@@ -1,7 +1,3 @@
-APK BUILD LIMITATION — V5.4.0
+V5.7.0 does not require a native APK. The Android dashboard runs in Chrome and can be added to the home screen as a PWA while the FastAPI backend and direct yt-dlp/FFmpeg ingest run in Termux.
 
-This package contains the full Android Studio source project and a GitHub Actions workflow, but not a compiled APK. The available build environment has no Android SDK, Android Build Tools, Gradle installation or Android device for a physical test.
-
-Push the project to a GitHub repository. GitHub Actions installs Java 17, Android SDK Platform 35 / Build Tools 35 and Gradle 8.9, then runs :app:assembleDebug. It uploads app-debug.apk as the artifact QUANT_PILOT_V5_4_0_CAPTURE_DEBUG_APK.
-
-The output is a DEBUG APK for local testing, not a production-signed release or Play Store package.
+The old android_native_capture project is a legacy screen-capture companion and is not part of the current architecture. No claim is made that a current V5.7.0 APK was built or installed.

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Direct YouTube livestream ingest for QUANT PILOT.
 
-Uses yt-dlp to resolve the current live HLS/DASH media URLs, FFmpeg to decode
-video to JPEG and audio to 16 kHz mono PCM, then feeds the existing local
-capture and Gemini Live endpoints. No Android MediaProjection or microphone is
-used. This process never submits broker orders. The backend may open a simulated Demo paper position after validation; Real mode remains locked.
+Uses yt-dlp to resolve live YouTube media URLs, FFmpeg to decode video/audio,
+and Gemini Live for transcription. The backend separately extracts and validates
+presenter commands; this process never submits broker orders.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -20,11 +20,13 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 import websockets
+from presenter_commands import make_segment_id
 
 LOG = logging.getLogger("quant_pilot.stream_ingest")
 FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/b"
@@ -61,6 +63,17 @@ def pop_mjpeg_frame(buffer: bytearray) -> bytes | None:
 
 def source_asset_matches(source_asset: str, underlying: str) -> bool:
     return source_asset.strip().upper() == underlying.strip().upper()
+
+
+def build_transcript_identity(session_id: str, sequence: int, received_at_ms: int, text: str) -> dict[str, Any]:
+    """Create the exact identity and digest format expected by the backend validator."""
+    normalized_for_digest = " ".join(str(text or "").casefold().split())
+    return {
+        "segment_sequence": int(sequence),
+        "segment_received_at_unix_ms": int(received_at_ms),
+        "segment_sha256": hashlib.sha256(normalized_for_digest.encode("utf-8")).hexdigest(),
+        "source_segment_id": make_segment_id(session_id, int(sequence), int(received_at_ms), text),
+    }
 
 
 def build_gemini_setup(model: str, source_asset: str, underlying: str, sheet_template: str = "", resume_handle: str = "", market_type: str = "NSE_OPTIONS", mt5_symbol: str = "XAUUSD") -> dict[str, Any]:
@@ -138,9 +151,24 @@ class StreamIngest:
         self.args = args
         self.api_base = args.api_base.rstrip("/")
         self.ws_url = self.api_base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/ws/gemini-live"
-        self.session_id = args.stream_id or uuid.uuid4().hex
+        # Stream identity remains stable across worker restarts. Multi-stream IDs
+        # are supplied by the manager; a single URL gets a deterministic local ID.
+        stable_url_hash = hashlib.sha256(args.url.strip().encode("utf-8")).hexdigest()[:24]
+        self.session_id = args.stream_id or f"yt-{stable_url_hash}"
         self.multi_stream = bool(args.stream_id)
-        self.worker_headers = ({"X-QP-Stream-Token": os.getenv("QP_STREAM_INTERNAL_TOKEN", "")} if self.multi_stream else {})
+        worker_token = os.getenv("QP_STREAM_INTERNAL_TOKEN", "").strip()
+        if not worker_token:
+            try:
+                worker_token = (Path(__file__).resolve().parent / ".multi_stream_secret").read_text(encoding="utf-8").strip()
+            except OSError:
+                worker_token = ""
+        self.worker_headers = {"X-QP-Stream-Token": worker_token} if worker_token else {}
+        sequence_path = Path(__file__).resolve().parent / f".transcript-seq-{hashlib.sha256(self.session_id.encode()).hexdigest()[:16]}"
+        self.sequence_path = sequence_path
+        try:
+            self.transcript_segment_sequence = max(0, int(sequence_path.read_text(encoding="utf-8").strip()))
+        except (OSError, ValueError):
+            self.transcript_segment_sequence = 0
         self.session_handle = ""
         self.last_decision = "WAIT"
         self.last_confidence = 0
@@ -370,7 +398,7 @@ class StreamIngest:
             "session_id": self.session_id,
         }
         try:
-            response = await self.http.post(self.api_base + "/api/stream/live-event", json=payload)
+            response = await self.http.post(self.api_base + "/api/stream/live-event", json=payload, headers=self.worker_headers)
             response.raise_for_status()
         except Exception as exc:
             LOG.warning("Could not save %s event (%s).", kind, type(exc).__name__)
@@ -406,8 +434,27 @@ class StreamIngest:
             text = str(transcript["text"]).strip()
             if text:
                 self.transcript = (self.transcript + " " + text).strip()[-MAX_TRANSCRIPT_CHARS:]
+                self.transcript_segment_sequence += 1
+                received_at_ms = int(time.time() * 1000)
+                try:
+                    temp = self.sequence_path.with_suffix(".tmp")
+                    temp.write_text(str(self.transcript_segment_sequence), encoding="utf-8")
+                    temp.replace(self.sequence_path)
+                except OSError as exc:
+                    LOG.warning("Could not persist transcript sequence (%s); duplicate protection will fail closed if identity is missing.", type(exc).__name__)
+                identity = build_transcript_identity(
+                    self.session_id, self.transcript_segment_sequence, received_at_ms, text
+                )
+                metadata = {
+                    "source": "YOUTUBE_DIRECT_STREAM", "model": self.live_model,
+                    "market_type": self.args.market_type,
+                    "source_asset": self.args.source_asset if self.args.market_type == "NSE_OPTIONS" else self.args.mt5_symbol,
+                    "underlying": self.args.underlying if self.args.market_type == "NSE_OPTIONS" else None,
+                    "mt5_symbol": self.args.mt5_symbol if self.args.market_type == "MT5" else None,
+                    **identity,
+                }
                 LOG.info("TRANSCRIPT: %s", text)
-                await self.record_event("transcript", text, {"source": "YOUTUBE_DIRECT_STREAM", "model": self.live_model})
+                await self.record_event("transcript", text, metadata)
         return False
 
     async def receive_gemini(self, ws: Any) -> None:
