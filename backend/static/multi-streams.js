@@ -1,4 +1,4 @@
-/* Isolated dashboard controls for up to 50 saved channels and 8 active stream instances. */
+/* Isolated dashboard controls for up to 50 saved channels and 1 active stream instance. */
 (() => {
   const $ = id => document.getElementById(id);
   const required = ['multiMarket','multiChannel','multiUrl','multiStart','multiStop','multiStopAll','multiStreamList'];
@@ -33,6 +33,7 @@
   const getSelectedChannel = () => state.channels.find(item => item.id === $('multiChannel').value) || null;
   const statusFor = (channelId, market) => state.streams.find(item => item.stream_id === instanceId(channelId, market));
   const activeStatus = item => item && !['STOPPED','ERROR'].includes(item.status) && item.pid_alive;
+  const stoppableStatus = item => item && item.status !== 'STOPPED';
   const setMessage = value => { $('multiMessage').textContent = value; };
 
   function renderChannelSelect() {
@@ -75,7 +76,7 @@
     const meta = node('div', 'multi-stream-meta', `${marketLabel(market)} · ${market === 'MT5' ? (item?.mt5_symbol || channel.default_mt5_symbol || 'XAUUSD') : (item?.underlying || channel.default_underlying || 'NIFTY')} · ${active ? `PID ${item.pid || '—'}` : 'not running'}`);
     card.appendChild(meta);
     if (item) {
-      const detail = `AI ${item.ai_connected ? 'connected' : 'connecting'} · frames ${Number(item.frames_uploaded || 0)} · audio chunks ${Number(item.audio_chunks || 0)} · heartbeat ${item.heartbeat_age_seconds == null ? '—' : `${item.heartbeat_age_seconds}s ago`}`;
+      const detail = `Local AI ${item.ai_connected ? 'connected' : 'connecting'} · frames ${Number(item.frames_uploaded || 0)} · audio chunks ${Number(item.audio_chunks || 0)} · heartbeat ${item.heartbeat_age_seconds == null ? '—' : `${item.heartbeat_age_seconds}s ago`}`;
       card.appendChild(node('div', 'multi-stream-meta', detail));
       const decision = `${item.last_decision || 'WAIT'} · reading confidence ${Number(item.last_confidence || 0)}%`;
       card.appendChild(node('div', `multi-decision ${item.last_decision === 'REVIEW_SIGNAL' ? 'goodtxt' : item.last_decision === 'NO_TRADE' ? 'badtxt' : ''}`, decision));
@@ -86,6 +87,21 @@
           ? `${signal.symbol || '—'} ${signal.direction || '—'} · Entry ${signal.entry ?? '—'} · SL ${signal.stop_loss ?? '—'} · TP ${signal.target ?? '—'}`
           : `${signal.underlying || '—'} ${signal.option_type || '—'} ${signal.strike || '—'} · Entry ${signal.entry ?? '—'} · SL ${signal.stop_loss ?? '—'} · TP ${signal.target ?? '—'}`;
         card.appendChild(node('div', 'multi-stream-meta', summary));
+        const profile = item.last_review.visual_profile || signal.visual_profile || {};
+        if (profile.layout_type || profile.signal_presentation) {
+          card.appendChild(node('div', 'multi-stream-meta', `Visual layout: ${profile.layout_type || 'UNKNOWN'} · ${profile.signal_presentation || 'UNKNOWN'} · ${profile.platform_label || 'platform not identified'}`));
+        }
+        const fields = item.last_review.field_evidence || signal.field_evidence || {};
+        const entries = Object.entries(fields).filter(([, evidence]) => evidence && evidence.source === 'FRAME');
+        if (entries.length) {
+          const evidenceBox = node('div', 'multi-stream-meta', `Frame-cited values (${entries.length}):`);
+          entries.forEach(([key, evidence]) => {
+            evidenceBox.appendChild(node('div', 'tiny', `${key.replaceAll('_',' ')} · ${Number(evidence.confidence || 0)}% · frame ${Number(evidence.frame_index) + 1}: ${evidence.evidence || 'visual evidence'}`));
+          });
+          card.appendChild(evidenceBox);
+        }
+        const missing = Array.isArray(item.last_review.missing_fields) ? item.last_review.missing_fields : [];
+        if (missing.length) card.appendChild(node('div', 'multi-stream-meta warn', `Visual fields not confirmed: ${missing.join(', ')}`));
       }
       if (item.latest_transcript) card.appendChild(node('div', 'multi-stream-meta', `Transcript: ${item.latest_transcript.slice(-320)}`));
       if (item.frame_found && state.expandedFrames.has(item.stream_id)) {
@@ -96,21 +112,12 @@
     }
 
     const actions = node('div', 'multi-stream-actions');
-    if (active) actions.appendChild(button('Stop', 'danger', 'stop', {streamId:item.stream_id}));
+    if (stoppableStatus(item)) actions.appendChild(button('Stop livestream', 'danger', 'stop', {streamId:item.stream_id}));
     if (active && item?.frame_found) actions.appendChild(button(state.expandedFrames.has(item.stream_id) ? 'Hide frame' : 'Show frame', 'secondary', 'frame', {streamId:item.stream_id}));
-    else actions.appendChild(button(url ? 'Start' : 'Add URL', 'secondary', url ? 'start' : 'select', {channelId:channel.id, market}));
+    else if (!active) actions.appendChild(button(url ? 'Start' : 'Add URL', 'secondary', url ? 'start' : 'select', {channelId:channel.id, market}));
     if (url) {
       const link = document.createElement('a'); link.className = 'link'; link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open YouTube';
       actions.appendChild(link);
-    }
-    const presenterEntry = market === 'MT5'
-      ? state.instructions.find(instruction => instruction.session_id === item?.stream_id &&
-          instruction.market_type === 'MT5' && instruction.command_type === 'ENTRY' && instruction.status === 'VALIDATED')
-      : null;
-    if (presenterEntry) {
-      actions.appendChild(button('Queue presenter call for MT5 DEMO', 'primary', 'queue', {
-        streamId:item.stream_id, instructionId:presenterEntry.id
-      }));
     }
     actions.appendChild(button('Remove', 'secondary', 'remove', {channelId:channel.id}));
     card.appendChild(actions);
@@ -128,35 +135,9 @@
   }
 
   async function refreshQueue() {
-    if (state.queueBusy) return;
-    state.queueBusy = true;
-    try {
-      const [queue, bridge] = await Promise.all([api('/api/mt5/signals'), api('/api/mt5/status')]);
-      const host = $('mt5SignalQueue'); host.replaceChildren();
-      const counts = queue.signals.length;
-      if (!counts) host.appendChild(node('div','hint','No MT5 signals queued. Only a validated presenter ENTRY can be queued; AI review cards are advisory only.'));
-      queue.signals.forEach(item => {
-        const box = node('div','mt5-queue-item');
-        box.appendChild(node('b','',`${item.symbol} ${item.direction} · ${item.status} · ${item.mode}`));
-        box.appendChild(node('div','hint',`Entry ${item.entry} · SL ${item.stop_loss} · TP ${item.target} · confidence ${item.confidence}% · ${item.channel_name || 'MT5 stream'}`));
-        if (item.status === 'PENDING_APPROVAL') {
-          const row = node('div','multi-stream-actions');
-          row.append(button('Approve DEMO','primary','approve',{signalId:item.id}),button('Reject','danger','reject',{signalId:item.id}));
-          box.appendChild(row);
-        }
-        if (item.result) box.appendChild(node('div','hint',`Terminal result: ${JSON.stringify(item.result)}`));
-        host.appendChild(box);
-      });
-      const connected = !!bridge.bridge_connected;
-      $('mt5BridgeState').textContent = connected ? `IC Markets MT5 online · ${bridge.account_mode || 'account'}` : 'Bridge not connected';
-      $('mt5BridgeState').classList.toggle('green', connected);
-      $('mt5BridgeNote').textContent = connected
-        ? `Terminal ${bridge.terminal_login || '—'} · ${bridge.terminal_server || 'IC Markets'} · symbol ${bridge.symbol || '—'}. DEMO execution only; REAL release=${bridge.real_execution_released ? 'enabled' : 'locked'}.`
-        : 'Connect the IC Markets MT5 desktop terminal / VPS bridge. Android MT5 is a monitoring app; it cannot run Expert Advisors.';
-    } catch (error) {
-      $('mt5BridgeState').textContent = 'Bridge status unavailable';
-      $('mt5BridgeNote').textContent = error.message;
-    } finally { state.queueBusy = false; }
+    // The consolidated automatic trade journal is rendered by auto-execution.js.
+    // There is deliberately no per-trade approve/reject control in this UI.
+    return;
   }
 
   async function refreshAll() {
@@ -218,7 +199,7 @@
     catch(error){setMessage(error.message);}
   });
   $('multiActiveLimit').addEventListener('change', async () => {
-    const value = Math.max(1,Math.min(8,Number($('multiActiveLimit').value||4)));
+    const value = Math.max(1,Math.min(1,Number($('multiActiveLimit').value||1)));
     $('multiActiveLimit').value=String(value);
     try { const result = await api('/api/multi-streams/settings',{method:'POST',body:JSON.stringify({active_limit:value})}); setMessage(`Concurrent limit set to ${result.active_limit}.`); await refreshAll(); }
     catch(error){setMessage(error.message);}
@@ -244,31 +225,122 @@
       if(action==='stop') { await api(`/api/multi-streams/instances/${encodeURIComponent(control.dataset.streamId)}/stop`,{method:'POST',body:'{}'}); setMessage('Stream stopped.'); await refreshAll(); return; }
       if(action==='frame') { const id=control.dataset.streamId; if(state.expandedFrames.has(id)) state.expandedFrames.delete(id); else state.expandedFrames.add(id); renderStreams(); return; }
       if(action==='remove') { if(!confirm('Remove this saved channel?')) return; await api(`/api/multi-streams/channels/${encodeURIComponent(control.dataset.channelId)}`,{method:'DELETE'}); setMessage('Channel removed.'); await refreshAll(); return; }
-      if(action==='queue') {
-        const stream=state.streams.find(item=>item.stream_id===control.dataset.streamId);
-        const instruction=state.instructions.find(item=>item.id===control.dataset.instructionId &&
-          item.session_id===control.dataset.streamId && item.status==='VALIDATED' && item.command_type==='ENTRY' && item.market_type==='MT5');
-        if(!stream || !instruction) throw new Error('The exact validated MT5 presenter instruction is no longer available. Refresh the stream and review the ledger.');
-        const payload={source_session_id:stream.stream_id,source_instruction_id:instruction.id};
-        const result=await api('/api/mt5/signals',{method:'POST',body:JSON.stringify(payload)});
-        setMessage(`Presenter instruction sent to MT5 DEMO approval queue (${result.signal_id.slice(0,8)}). No trade sent yet.`); await refreshQueue();
-      }
-    } catch(error){setMessage(error.message);}
-  });
-  $('mt5SignalQueue').addEventListener('click', async event => {
-    const control=event.target.closest('button[data-action]'); if(!control) return;
-    try {
-      const id=encodeURIComponent(control.dataset.signalId);
-      if(control.dataset.action==='approve') {
-        await api(`/api/mt5/signals/${id}/approve`,{method:'POST',body:JSON.stringify({mode:'DEMO'})});
-        setMessage('Signal approved for IC Markets MT5 DEMO terminal only.');
-      } else if(control.dataset.action==='reject') {
-        await api(`/api/mt5/signals/${id}/reject`,{method:'POST',body:'{}'}); setMessage('MT5 signal rejected.');
-      }
-      await refreshQueue();
+
     } catch(error){setMessage(error.message);}
   });
 
+
   refreshAll();
-  window.setInterval(refreshAll,2500);
+  window.setInterval(refreshAll,5000);
+
+
+  // Live YouTube discovery: only API-verified current public lives are rendered.
+  const liveSearchPresets = [
+    'NIFTY BANKNIFTY OPTION BUYING LIVE',
+    'NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE',
+    'GOLD BTCUSD TRADING LIVE',
+    'FOREX GOLD BTCUSD TRADING LIVE'
+  ];
+  let discoveredLiveResults = [];
+  const liveQuery = $('youtubeLiveQuery');
+  const livePreset = $('youtubeLivePreset');
+  const liveResultsHost = $('youtubeLiveResults');
+  if (liveQuery && livePreset && liveResultsHost && $('youtubeLiveSearch')) {
+    livePreset.addEventListener('change', () => {
+      if (livePreset.value !== '__custom__') liveQuery.value = livePreset.value;
+      else liveQuery.focus();
+    });
+    async function searchCurrentLives() {
+      const query = liveQuery.value.trim();
+      if (query.length < 3 || query.length > 160) return setMessage('Enter a search query from 3 to 160 characters.');
+      if (!liveSearchPresets.some(item => item.toLowerCase() === query.toLowerCase())) {
+        try { await api('/api/multi-streams/discovery/custom-query', {method:'POST', body:JSON.stringify({query})}); }
+        catch (saveError) { setMessage('Custom query could not be saved for scheduled discovery: ' + saveError.message); }
+      }
+      const searchButton = $('youtubeLiveSearch');
+      searchButton.disabled = true;
+      searchButton.textContent = 'Searching YouTube…';
+      liveResultsHost.replaceChildren(node('div','hint','Checking currently active public livestreams…'));
+      try {
+        const result = await api('/api/multi-streams/search-live', {
+          method:'POST', body:JSON.stringify({query, limit:10})
+        });
+        discoveredLiveResults = Array.isArray(result.results) ? result.results : [];
+        liveResultsHost.replaceChildren();
+        if (!discoveredLiveResults.length) {
+          liveResultsHost.appendChild(node('div','hint','No currently live public videos were found for this query. Try another preset or custom query. Scheduled and replay videos are intentionally excluded.'));
+        }
+        discoveredLiveResults.forEach((item,index) => {
+          const row = node('div','multi-stream-row');
+          row.appendChild(node('b','multi-stream-name',item.title));
+          row.appendChild(node('div','multi-stream-meta',`${item.channel_name} · LIVE NOW · found ${item.discovered_at || 'just now'}`));
+          const actions = node('div','multi-stream-actions');
+          const open = document.createElement('a'); open.className='link'; open.href=item.video_url; open.target='_blank'; open.rel='noopener noreferrer'; open.textContent='Open livestream';
+          actions.appendChild(open);
+          actions.appendChild(button('Save channel','secondary','save-live',{index}));
+          row.appendChild(actions);
+          liveResultsHost.appendChild(row);
+        });
+        setMessage(`${result.count || 0} verified current LIVE result(s) for: ${query}`);
+      } catch (error) {
+        liveResultsHost.replaceChildren(node('div','hint badtxt',error.message));
+        setMessage('YouTube search failed: ' + error.message);
+      } finally {
+        searchButton.disabled = false;
+        searchButton.textContent = 'Search current LIVE videos';
+      }
+    }
+    $('youtubeLiveSearch').addEventListener('click', searchCurrentLives);
+    liveResultsHost.addEventListener('click', async event => {
+      const control = event.target.closest('button[data-action="save-live"]');
+      if (!control) return;
+      const item = discoveredLiveResults[Number(control.dataset.index)];
+      if (!item) return setMessage('This search result expired. Search again.');
+      const market = $('multiMarket').value;
+      const stableUrl = item.channel_url || item.video_url;
+      const body = {
+        name: item.channel_name && item.channel_name !== 'Unknown channel' ? item.channel_name : item.title,
+        categories: market,
+        url: stableUrl,
+        default_underlying: $('multiUnderlying').value || 'NIFTY',
+        default_mt5_symbol: $('multiMt5Symbol').value.trim().toUpperCase() || 'XAUUSD'
+      };
+      control.disabled = true;
+      try {
+        const saved = await api('/api/multi-streams/channels',{method:'POST',body:JSON.stringify(body)});
+        setMessage(`${saved.channel.name} saved to the ${market} catalogue (${saved.count}/50). Start it from the channel list when ready.`);
+        await refreshAll();
+        if ($('multiChannel').querySelector(`option[value="${CSS.escape(saved.channel.id)}"]`)) $('multiChannel').value=saved.channel.id;
+      } catch (error) {
+        setMessage('Could not save this live channel: ' + error.message);
+        control.disabled = false;
+      }
+    });
+  }
+
+  const autoDiscoveryHost = $('youtubeAutoDiscoveryState');
+  async function refreshAutoDiscoveryState() {
+    if (!autoDiscoveryHost) return;
+    try {
+      const state = await api('/api/multi-streams/discovery/status');
+      const nextAt = state.next_scan_at ? new Date(state.next_scan_at).toLocaleString() : 'starting now';
+      const lastAt = state.last_scan_at ? new Date(state.last_scan_at).toLocaleString() : 'not yet scanned';
+      const lines = [node('div','hint',`Last scan: ${lastAt} · next scan: ${nextAt} · every 15 minutes`),
+        node('div','hint',`Verified live results: ${state.query_results_count || 0} · saved channels: ${state.catalog_count ?? '—'} · active AI feeds: ${state.active_count ?? 0}/1`)];
+      if (state.active_auto_stream) lines.push(node('div','notice',`Auto-following: ${state.active_auto_stream.channel_name || state.active_auto_stream.stream_id} · ${state.active_auto_stream.status || 'STARTING'}`));
+      (state.latest_results || []).slice(0,10).forEach(item => {
+        const row = node('div','multi-stream-row');
+        row.appendChild(node('b','multi-stream-name',item.title || 'YouTube livestream'));
+        row.appendChild(node('div','multi-stream-meta',`${item.channel_name || 'Unknown channel'} · ${item.market_type || 'UNCLASSIFIED'} · ${item.search_query || ''} · ${item.catalogued ? 'saved' : 'not catalogued'}`));
+        if (item.video_url && /^https:\/\//i.test(item.video_url)) {
+          const link = document.createElement('a'); link.className='link'; link.href=item.video_url; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='Open current livestream'; row.appendChild(link);
+        }
+        lines.push(row);
+      });
+      if (state.last_scan_errors && state.last_scan_errors.length) lines.push(node('div','hint badtxt',`${state.last_scan_errors.length} search error(s); next cycle will retry.`));
+      autoDiscoveryHost.replaceChildren(...lines);
+    } catch (error) { autoDiscoveryHost.replaceChildren(node('div','hint badtxt','Automatic discovery status unavailable: ' + error.message)); }
+  }
+  refreshAutoDiscoveryState();
+  setInterval(refreshAutoDiscoveryState, 60000);
 })();

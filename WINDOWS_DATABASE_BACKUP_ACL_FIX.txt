@@ -1,0 +1,16 @@
+Windows database-backup privacy fix
+===================================
+
+Windows does not implement POSIX chmod modes in the same way as Linux. The old
+backup test incorrectly expected a stat mode of 0600 on NTFS and failed even
+when the backup was private according to the Windows ACL model.
+
+The backup routine now uses icacls on Windows to remove inherited permissions
+and grant Full Control only to the current Windows account, LocalSystem, and
+local Administrators. It verifies that the current account is present and that
+Everyone, Authenticated Users, and BUILTIN Users are absent. If ACL hardening or
+verification fails, the schema migration stops and the temporary backup is
+removed. On POSIX systems the routine continues to use mode 0600.
+
+The database-safety tests now check the platform-appropriate permission model
+and include a mocked Windows ACL regression test.

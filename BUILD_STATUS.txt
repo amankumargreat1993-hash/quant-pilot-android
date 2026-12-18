@@ -1,28 +1,15 @@
-QUANT PILOT V5.7.0 SOURCE RELEASE CANDIDATE
-Owner: Aman Kumar
+QUANT PILOT BUILD STATUS
+========================
+Source version: QUANT PILOT automatic execution / multi-stream local AI.
+Validated here: 230-test suite, Python compileall, JavaScript syntax, release source validator and fresh ZIP integrity. See PACKAGE_VALIDATION_REPORT.txt.
+Not validated here: Windows 10 build 14393 installation and live NTFS ACL application, actual Qwen/Whisper performance on the i3/8 GB PC, MetaEditor compile, IC Markets terminal, live/demo orders against actual Zerodha/Angel One accounts, 24/7 soak test, Android APK binary.
 
-AUTOMATED CHECKS
-- Python compilation: PASS
-- Browser JS syntax: PASS
-- scripts/validate_source.sh: PASS
-- Unit/API test suite: 93 PASS
+DEMO and LIVE execution paths are implemented with no per-trade manual approval. Account mode, broker session, fresh quote, risk, order reconciliation, protective stop and recovery checks remain active. See README.md and BROKER_REQUIREMENTS.md.
 
-IMPLEMENTED
-- Termux backend + phone browser dashboard
-- Direct YouTube ingest with yt-dlp + FFmpeg
-- Up to 50 saved channels, active worker limit 1–8 (default 4)
-- Isolated per-stream state and Gemini sessions
-- Presenter-authorized command ledger and reconnect duplicate suppression
-- NSE options Demo entries and paper lifecycle actions
-- MT5 exact-symbol presenter queue and manual Demo approval
-- SQLite integrity/backup safeguards
-- NSE/MT5 real order execution hard-locked
+Windows Hugging Face and unittest diagnostics use Start-Process with separate stdout/stderr capture and check the native child ExitCode. Benign stderr text does not abort setup.
 
-NOT YET ACCEPTED EXTERNALLY
-- Windows MetaEditor compile and IC Markets Demo forward test
-- MT5 asynchronous/partial fill and restart/reconnect reconciliation
-- Physical Android 15/Termux/PWA install and background stability
-- Real API credentials/login, actual YouTube/Gemini streams
-- Month-long Demo test and strategy performance validation
+Windows database-backup privacy: the code applies restrictive NTFS ACLs to pre-migration backups (current user, LocalSystem and Administrators only; inherited grants removed). POSIX uses mode 0600. The Windows ACL commands are regression-tested via mocks but not executed on a Windows host in this build environment.
 
-This is a tested source release candidate, not production-certified. Do not enable real trading or unattended MT5 execution.
+Dashboard fill audio: distinct synthesized DEMO and REAL tones are triggered only by simulated or broker/MT5-terminal-confirmed fills (not order submission). Keep the dashboard open, sounds ON, and click/tap the dashboard once to unlock browser audio.
+
+- Git whitespace fix: changed-source normalizer runs before staging; strict diff --check remains enabled.

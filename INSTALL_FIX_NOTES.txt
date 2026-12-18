@@ -1,0 +1,8 @@
+INSTALLER DESIGN NOTES
+======================
+- No WinGet or Windows Update.
+- Python 3.12/3.11 discovery checks the real executable before py.exe.
+- llama.cpp CPU x64 bundle selected from official release assets.
+- Qwen3-VL model download uses resumable Hub transfer with integrity validation and forced-refresh retries.
+- Installer overlays the exact packaged source snapshot onto a clean Git clone and preserves user-local .env/database/channel settings from the previous project backup.
+- Full test output is written to %LOCALAPPDATA%\QUANT-PILOT\logs\windows-unit-tests.txt.

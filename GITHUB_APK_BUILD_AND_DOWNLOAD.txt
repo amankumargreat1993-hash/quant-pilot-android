@@ -1,7 +1,10 @@
-ANDROID APPLICATION STATUS — QUANT PILOT V5.7.0
+ANDROID MONITOR APK BUILD
+=========================
+This source package contains the Android monitor project and `.github/workflows/build-native-apk.yml` workflow. It does not contain a compiled APK binary.
 
-The current Android user interface is the browser dashboard served by the Termux backend. Open http://127.0.0.1:8000 in Chrome and choose Add to Home screen. The phone acts as remote controller; YouTube streams are ingested directly by yt-dlp + FFmpeg in Termux.
+After the installer completes source tests and the GitHub push succeeds (or after you push manually):
+1. Open the GitHub repository → Actions.
+2. Run “Build QUANT PILOT Capture APK”.
+3. Download the `quant-pilot-capture-debug-apk` workflow artifact.
 
-The android_native_capture folder and its GitHub Actions build workflow are LEGACY screen-capture companion source only. They are not required for V5.7.0 and should not be installed for the direct YouTube ingest workflow. The app package namespace is retained for compatibility with earlier installs.
-
-No current dedicated APK is required by the V5.7.0 architecture. Real-money execution remains hard-locked. See README_ANDROID.md and STREAM_INGEST_TERMUX.md.
+It is a debug APK. Review README_ANDROID.md for the phone-to-Windows private-network setup. Never embed broker/API secrets in the APK.

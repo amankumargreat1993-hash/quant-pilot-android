@@ -124,11 +124,11 @@ if kill -0 "$PID" 2>/dev/null; then
   echo "QUANT PILOT direct livestream ingest started."
   echo "PID: $PID"
   echo "Source asset: $SOURCE_ASSET | App underlying: $UNDERLYING"
-  echo "Execution mode: choose in dashboard (Demo paper auto; Real read-only/locked)."
+  echo "Execution mode: global dashboard DEMO/LIVE setting; validated video-first/audio-confirmed instructions route automatically."
   if [[ "$SOURCE_ASSET" != "$UNDERLYING" ]]; then
     echo "ASSET MISMATCH: structured reviewer is hard-gated to NO_TRADE."
   fi
-  echo "Frames: target ${FPS}/sec | Gemini video: ${GEMINI_FPS}/sec | audio: 16 kHz mono PCM"
+  echo "Frames: target ${FPS}/sec | shared local vision scheduler | audio: 16 kHz mono PCM"
   echo "Log: $LOG_FILE"
   echo "Check: bash scripts/stream_status.sh"
   echo "Stop:  bash scripts/stop_stream.sh"

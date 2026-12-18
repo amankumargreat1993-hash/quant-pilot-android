@@ -38,6 +38,14 @@
       ? `DEMO PAPER POSITION OPENED · ${placed.map(x => `${x.symbol || 'contract'} · ${x.quantity || '—'} units · entry ₹${x.entry || x.limit_price || '—'}`).join(' | ')}`
       : `Execution: ${execution.skipped || (execution.errors?.length ? execution.errors.map(x => Object.values(x).join(': ')).join(' · ') : 'No order opened.')}`;
     panel.appendChild(node('p', placed.length ? 'hint goodtxt' : 'hint warn', executionText));
+    const profile = review.visual_profile || signal.visual_profile || {};
+    if (profile.layout_type || profile.signal_presentation) {
+      panel.appendChild(node('p', 'hint', `Detected layout: ${profile.layout_type || 'UNKNOWN'} · ${profile.signal_presentation || 'UNKNOWN'} · ${profile.platform_label || 'platform not identified'}`));
+    }
+    const fieldEvidence = review.field_evidence || signal.field_evidence || {};
+    Object.entries(fieldEvidence).filter(([, evidence]) => evidence && evidence.source === 'FRAME').forEach(([field, evidence]) => {
+      panel.appendChild(node('p', 'hint', `Visual ${field.replaceAll('_',' ')} · ${Number(evidence.confidence || 0)}% · frame ${Number(evidence.frame_index) + 1}: ${evidence.evidence || ''}`));
+    });
     for (const item of (review.evidence || []).slice(0, 5)) panel.appendChild(node('p', 'hint', `• ${item}`));
     for (const item of (review.missing_fields || []).slice(0, 8)) panel.appendChild(node('p', 'hint warn', `Missing: ${item}`));
 
@@ -57,7 +65,7 @@
       table.appendChild(tbody); host.appendChild(table);
       if ($('sheetStatus')) $('sheetStatus').textContent = `Direct-stream spreadsheet snapshot · ${review.sheet.title || 'Untitled'} · verify transcribed values.`;
     }
-    if ($('aiStatus')) $('aiStatus').textContent = `${review.model || 'Gemini'} · direct Termux stream · ${placed.length ? 'paper execution recorded' : 'review saved'}. REAL execution remains locked in this build.`;
+    if ($('aiStatus')) $('aiStatus').textContent = `${review.model || 'Gemini'} · direct Termux stream · ${placed.length ? 'paper execution recorded' : 'review saved'}. Validated presenter instructions route automatically to the selected Demo or Real account mode.`;
   }
 
   let presenterBusy = false;
@@ -84,6 +92,8 @@
       if (item.reason) card.appendChild(node('p', 'hint warn', item.reason));
       let payload = item.payload || {};
       if (item.payload_json && !Object.keys(payload).length) { try { payload = JSON.parse(item.payload_json); } catch {} }
+      const sync = payload.audio_video_sync || {};
+      if (sync.result) card.appendChild(node('p', sync.result === 'CONFIRMED' ? 'hint goodtxt' : 'hint warn', `Audio/video sync: ${sync.result} · ${sync.visual_review_age_seconds ?? '—'}s visual age · ${((sync.matched_visual_fields || []).join(', ') || 'no matched fields')}`));
       const details = [];
       for (const key of ['underlying','symbol','option_type','strike','entry_price','stop_loss','target','quantity','target_trade_id']) {
         if (payload[key] !== undefined && payload[key] !== null) details.push(`${key.replaceAll('_',' ')}: ${payload[key]}`);
@@ -125,6 +135,6 @@
   }
   refresh();
   refreshPresenterInstructions();
-  window.setInterval(refresh, 1800);
-  window.setInterval(refreshPresenterInstructions, 2500);
+  window.setInterval(refresh, 4000);
+  window.setInterval(refreshPresenterInstructions, 5000);
 })();

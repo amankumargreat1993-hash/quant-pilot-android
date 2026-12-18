@@ -1,0 +1,38 @@
+{
+  "enabled": true,
+  "poll_seconds": 900,
+  "queries": [
+    "NIFTY BANKNIFTY OPTION BUYING LIVE",
+    "NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE",
+    "GOLD BTCUSD TRADING LIVE",
+    "FOREX GOLD BTCUSD TRADING LIVE"
+  ],
+  "latest_results": [],
+  "last_scan_at": "2026-12-18T02:58:40.236621+00:00",
+  "next_scan_at": "2026-12-18T03:13:40.236621+00:00",
+  "active_auto_stream": null,
+  "suppressed_video_ids": [],
+  "last_scan_errors": [
+    {
+      "query": "NIFTY BANKNIFTY OPTION BUYING LIVE",
+      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
+    },
+    {
+      "query": "NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE",
+      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
+    },
+    {
+      "query": "GOLD BTCUSD TRADING LIVE",
+      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
+    },
+    {
+      "query": "FOREX GOLD BTCUSD TRADING LIVE",
+      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
+    }
+  ],
+  "custom_query": "",
+  "last_scan_started_at": "2026-12-18T02:54:39.962812+00:00",
+  "last_scan_status": "ERROR",
+  "query_results_count": 0,
+  "active_limit": 1
+}

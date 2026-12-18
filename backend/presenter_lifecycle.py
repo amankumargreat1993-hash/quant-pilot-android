@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from execution_alerts import record_execution_alert, channel_from_reason
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -241,6 +243,15 @@ def apply_nse_lifecycle_action(
             "INSERT INTO trade_lifecycle_events(id,trade_id,instruction_id,event_type,old_values_json,new_values_json,created_at) VALUES(?,?,?,?,?,?,?)",
             (event_id, trade_id, instruction_id, event_type, _json(old_values), _json(new_values), now),
         )
+        if command_type in {"PARTIAL_EXIT", "FULL_EXIT"}:
+            record_execution_alert(
+                con, event_key=f"paper:{trade_id}:presenter-exit:{instruction_id}", mode="DEMO",
+                broker=str(trade["broker"] or "PAPER"),
+                event_type="PARTIAL_EXIT_FILL" if command_type == "PARTIAL_EXIT" else "FULL_EXIT_FILL",
+                channel_name=channel_from_reason(trade["reason"]), symbol=str(trade["symbol"]),
+                quantity=result.get("exited_quantity"), fill_price=price,
+                order_id=f"PAPER-{event_id}", position_ref=trade_id, source="PRESENTER_PAPER_LIFECYCLE",
+            )
         _finish_instruction(con, instruction, receipt, f"{command_type} applied to Demo paper trade {trade_id}.", now)
         con.commit()
         return {"executed": True, **result, "receipt": receipt}

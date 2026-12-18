@@ -1,0 +1,7 @@
+WINDOWS 10 BUILD 14393 SUPPORT NOTES
+====================================
+Installer uses CPU llama.cpp rather than Ollama/WinGet and targets Windows x64. Python 3.11/3.12 is discovered directly before the py launcher is tried. Qwen3-VL files are downloaded with Hugging Face Hub resume/retry and GGUF header + metadata/file-size validation. If corrupted, the downloader forces a fresh download automatically; no manual cache deletion is requested.
+
+The installer saves full Python test diagnostics to %LOCALAPPDATA%\QUANT-PILOT\logs\windows-unit-tests.txt and Qwen download diagnostics to qwen-download.txt.
+
+This compatibility design is not a substitute for testing on the user's exact Windows installation. See README_WINDOWS_SETUP.txt.

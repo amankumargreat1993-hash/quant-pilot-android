@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import deque
 import base64
 import hashlib
 import json
@@ -27,9 +28,10 @@ from urllib.parse import urlparse
 import httpx
 import websockets
 from presenter_commands import make_segment_id
+from youtube_channels import normalize_youtube_target, resolve_channel_name
 
 LOG = logging.getLogger("quant_pilot.stream_ingest")
-FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/b"
+FORMAT = "bv*[height<=720]+ba/b[height<=720]/b"
 AUDIO_RATE = 16_000
 AUDIO_CHANNELS = 1
 AUDIO_BYTES_PER_SAMPLE = 2
@@ -37,6 +39,8 @@ AUDIO_CHUNK_MS = 100
 AUDIO_CHUNK_BYTES = AUDIO_RATE * AUDIO_CHANNELS * AUDIO_BYTES_PER_SAMPLE * AUDIO_CHUNK_MS // 1000
 MAX_TRANSCRIPT_CHARS = 12_000
 MAX_REVIEW_IMAGE_DATA_URL = 1_800_000
+VISUAL_EVIDENCE_INTERVAL_SECONDS = max(0.5, min(5.0, float(os.getenv("QP_VISUAL_EVIDENCE_INTERVAL_SECONDS", "1.5"))))
+MAX_VISUAL_EVIDENCE_FRAMES = 4
 
 
 def pop_mjpeg_frame(buffer: bytearray) -> bytes | None:
@@ -144,6 +148,7 @@ class StreamFormats:
     audio: StreamFormat
     title: str
     is_live: bool | None
+    video_id: str
 
 
 class StreamIngest:
@@ -179,6 +184,10 @@ class StreamIngest:
         self.transcript = ""
         self.latest_frame: bytes | None = None
         self.latest_frame_at = 0.0
+        # Short, time-ordered visual context; bounded to avoid memory growth.
+        self.frame_history: deque[dict[str, Any]] = deque(maxlen=MAX_VISUAL_EVIDENCE_FRAMES)
+        self.last_evidence_frame_at = 0.0
+        self.visual_profile: dict[str, Any] = {}
         self.frames_read = 0
         self.frames_uploaded = 0
         self.frames_to_gemini = 0
@@ -187,6 +196,7 @@ class StreamIngest:
         self.last_heartbeat_at = 0.0
         self.last_status_log_at = 0.0
         self.status = "Preparing direct livestream ingest"
+        self.current_broadcast_id = ""
 
     def request_stop(self) -> None:
         self.stop_event.set()
@@ -197,10 +207,32 @@ class StreamIngest:
         data = response.json()
         if not data.get("ok"):
             raise RuntimeError("QUANT PILOT backend health check did not return ok=true")
-        if not data.get("live_ai_configured"):
-            raise RuntimeError("Gemini Live is not configured. Check GEMINI_API_KEY in backend/.env.")
-        self.live_model = str(data.get("live_ai_model") or self.live_model)
+        if not data.get("local_ai_configured"):
+            raise RuntimeError("Local AI is not enabled. Set QP_AI_PROVIDER=LOCAL in backend/.env.")
+        status_response = await self.http.get(self.api_base + "/api/local-ai/status")
+        status_response.raise_for_status()
+        local_status = status_response.json()
+        if not local_status.get("ollama_connected") or not local_status.get("vision_model_available"):
+            raise RuntimeError("llama.cpp/Qwen model is unavailable. Start the local llama-server and verify the configured Qwen3-VL GGUF files.")
+        if not local_status.get("whisper_package_installed"):
+            raise RuntimeError("Faster-Whisper is not installed in the backend virtual environment.")
+        self.live_model = str(local_status.get("vision_model") or "qwen3-vl-2b")
         return data
+
+    async def get_visual_profile(self) -> dict[str, Any]:
+        """Load only the same stream's layout profile after a worker restart."""
+        try:
+            response = await self.http.get(
+                self.api_base + f"/api/stream/visual-profile/{self.session_id}",
+                headers=self.worker_headers,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            profile = payload.get("visual_profile") if isinstance(payload, dict) else None
+            return profile if isinstance(profile, dict) else {}
+        except Exception as exc:
+            LOG.info("No saved visual layout profile available for this stream (%s).", type(exc).__name__)
+            return {}
 
     async def get_sheet_template(self) -> str:
         try:
@@ -223,19 +255,19 @@ class StreamIngest:
             return ""
 
     async def resolve_stream(self) -> StreamFormats:
-        parsed = urlparse(self.args.url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        youtube_hosts = {
-            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
-            "youtu.be", "www.youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com",
-        }
-        if parsed.scheme not in {"http", "https"} or host not in youtube_hosts:
-            raise RuntimeError("Enter a full public YouTube URL (youtube.com or youtu.be).")
+        try:
+            target, is_channel = normalize_youtube_target(self.args.url)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        if target is None:
+            target = await resolve_channel_name(self.args.url)
+            is_channel = True
+        self.resolved_source_url = target
         command = [
             sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
-            "--dump-single-json", "--format", FORMAT, self.args.url,
+            "--dump-single-json", "--format", FORMAT, target,
         ]
-        LOG.info("Resolving the current YouTube livestream media URLs with yt-dlp...")
+        LOG.info("Resolving the current YouTube livestream (channel auto-resolve=%s)...", is_channel)
         proc = await asyncio.create_subprocess_exec(
             *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
@@ -265,6 +297,11 @@ class StreamIngest:
 
         live_status = str(info.get("live_status") or "").lower()
         is_live = bool(info.get("is_live")) if "is_live" in info else (live_status == "is_live" if live_status else None)
+        if is_channel and is_live is not True:
+            raise RuntimeError(
+                "The channel was found, but it has no currently active public livestream. "
+                "QUANT PILOT will not select an old upload or scheduled stream."
+            )
         if is_live is False:
             raise RuntimeError("This YouTube URL is not currently live. Start a live stream and retry.")
         return StreamFormats(
@@ -272,6 +309,7 @@ class StreamIngest:
             audio=StreamFormat(str(audio_info["url"]), dict(audio_info.get("http_headers") or {})),
             title=str(info.get("title") or "YouTube livestream")[:160],
             is_live=is_live,
+            video_id=str(info.get("id") or "")[:128],
         )
 
     def ffmpeg_base(self, stream: StreamFormat) -> list[str]:
@@ -337,10 +375,10 @@ class StreamIngest:
         response.raise_for_status()
         self.frames_uploaded += 1
 
-    async def video_pump(self, proc: asyncio.subprocess.Process, ws: Any) -> None:
+    async def video_pump(self, proc: asyncio.subprocess.Process) -> None:
+        """Decode frames for dashboard preview; Qwen reviews the latest frame on a shared queue."""
         assert proc.stdout is not None
         buffer = bytearray()
-        last_gemini_send = 0.0
         while not self.stop_event.is_set():
             chunk = await proc.stdout.read(64 * 1024)
             if not chunk:
@@ -356,38 +394,115 @@ class StreamIngest:
                     break
                 self.frames_read += 1
                 self.latest_frame = jpeg
-                self.latest_frame_at = time.monotonic()
+                frame_mono = time.monotonic()
+                self.latest_frame_at = frame_mono
+                if frame_mono - self.last_evidence_frame_at >= VISUAL_EVIDENCE_INTERVAL_SECONDS:
+                    captured_at_ms = int(time.time() * 1000)
+                    self.frame_history.append({"captured_at_unix_ms": captured_at_ms, "jpeg": jpeg})
+                    self.last_evidence_frame_at = frame_mono
                 await self.upload_frame(jpeg)
-                now = time.monotonic()
-                if now - last_gemini_send >= 1.0 / self.args.gemini_fps:
-                    image_part = {
-                        "mimeType": "image/jpeg",
-                        "data": base64.b64encode(jpeg).decode("ascii"),
-                    }
-                    await self.send_live(ws, {"realtimeInput": {"video": image_part}})
-                    self.frames_to_gemini += 1
-                    last_gemini_send = now
-                if now - self.last_status_log_at >= 10:
-                    self.last_status_log_at = now
-                    LOG.info(
-                        "Ingest active: %d uploaded frames (%.1f fps target), %d audio chunks, Gemini=%s",
-                        self.frames_uploaded, self.args.fps, self.audio_chunks,
-                        "connected" if self.ai_connected else "connecting",
-                    )
+                if time.monotonic() - self.last_status_log_at >= 10:
+                    self.last_status_log_at = time.monotonic()
+                    LOG.info("Ingest active: %d uploaded frames, %d locally transcribed audio windows; Local AI=%s",
+                             self.frames_uploaded, self.audio_chunks,
+                             "connected" if self.ai_connected else "connecting")
 
-    async def audio_pump(self, proc: asyncio.subprocess.Process, ws: Any) -> None:
+    async def audio_pump(self, proc: asyncio.subprocess.Process, audio_queue: asyncio.Queue) -> None:
+        """Continuously read FFmpeg audio and keep only the newest unprocessed window."""
         assert proc.stdout is not None
+        window_seconds = max(4, min(30, int(os.getenv("QP_LOCAL_AUDIO_WINDOW_SECONDS", "8"))))
+        window_bytes = AUDIO_RATE * AUDIO_CHANNELS * AUDIO_BYTES_PER_SAMPLE * window_seconds
+        buffer = bytearray()
         while not self.stop_event.is_set():
             try:
                 pcm = await proc.stdout.readexactly(AUDIO_CHUNK_BYTES)
             except asyncio.IncompleteReadError as exc:
                 raise RuntimeError(f"FFmpeg audio stream ended (received {len(exc.partial)} bytes of a chunk). Re-resolving YouTube URL.")
-            audio_part = {
-                "mimeType": "audio/pcm;rate=16000",
-                "data": base64.b64encode(pcm).decode("ascii"),
-            }
-            await self.send_live(ws, {"realtimeInput": {"audio": audio_part}})
-            self.audio_chunks += 1
+            buffer.extend(pcm)
+            if len(buffer) < window_bytes:
+                continue
+            audio_window = bytes(buffer[:window_bytes])
+            del buffer[:window_bytes]
+            # Timestamp the beginning of the buffered window, not when its final
+            # 100 ms chunk arrived, so old speech cannot look artificially fresh.
+            captured_at_ms = int(time.time() * 1000) - window_seconds * 1000
+            if audio_queue.full():
+                try:
+                    audio_queue.get_nowait()
+                    audio_queue.task_done()
+                    self.audio_windows_dropped = getattr(self, "audio_windows_dropped", 0) + 1
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                audio_queue.put_nowait((audio_window, window_seconds, captured_at_ms))
+            except asyncio.QueueFull:
+                self.audio_windows_dropped = getattr(self, "audio_windows_dropped", 0) + 1
+
+    async def transcribe_audio_queue(self, audio_queue: asyncio.Queue) -> None:
+        """One transcription consumer per stream; the backend shares the single Whisper model."""
+        max_age_ms = max(5, min(120, int(os.getenv("QP_LOCAL_MAX_TRANSCRIPT_AGE_SECONDS", "20")))) * 1000
+        while not self.stop_event.is_set():
+            audio_window, window_seconds, captured_at_ms = await audio_queue.get()
+            try:
+                headers = {
+                    "Content-Type": "application/octet-stream",
+                    "X-QP-Stream-Token": self.worker_headers.get("X-QP-Stream-Token", ""),
+                    "X-QP-Stream-ID": self.session_id,
+                    "X-QP-Audio-Rate": str(AUDIO_RATE),
+                }
+                try:
+                    response = await self.http.post(
+                        self.api_base + "/api/local-ai/transcribe",
+                        content=audio_window,
+                        headers=headers,
+                        timeout=45,
+                    )
+                    if response.status_code == 429:
+                        LOG.warning("Local Whisper queue busy for %s; skipped this audio window (fail-closed).", self.session_id)
+                        continue
+                    response.raise_for_status()
+                    result = response.json()
+                except Exception as exc:
+                    LOG.warning("Local audio transcription unavailable for %s (%s). No presenter action is inferred.",
+                                self.session_id, type(exc).__name__)
+                    continue
+                age_ms = int(time.time() * 1000) - captured_at_ms
+                if age_ms > max_age_ms:
+                    LOG.warning("Discarded stale transcript window for %s (%ss old); no presenter command will be extracted.",
+                                self.session_id, round(age_ms / 1000, 1))
+                    continue
+                self.audio_chunks += 1
+                text = str(result.get("text") or "").strip()
+                if not text:
+                    continue
+                self.transcript = (self.transcript + " " + text).strip()[-MAX_TRANSCRIPT_CHARS:]
+                self.transcript_segment_sequence += 1
+                try:
+                    temp = self.sequence_path.with_suffix(".tmp")
+                    temp.write_text(str(self.transcript_segment_sequence), encoding="utf-8")
+                    temp.replace(self.sequence_path)
+                except OSError as exc:
+                    LOG.warning("Could not persist transcript sequence (%s); command validation will fail closed if identity is missing.", type(exc).__name__)
+                identity = build_transcript_identity(self.session_id, self.transcript_segment_sequence, captured_at_ms, text)
+                metadata = {
+                    "source": "YOUTUBE_DIRECT_STREAM", "model": str(result.get("model") or "faster-whisper:small"),
+                    "market_type": self.args.market_type,
+                    "source_asset": self.args.source_asset if self.args.market_type == "NSE_OPTIONS" else self.args.mt5_symbol,
+                    "underlying": self.args.underlying if self.args.market_type == "NSE_OPTIONS" else None,
+                    "mt5_symbol": self.args.mt5_symbol if self.args.market_type == "MT5" else None,
+                    "channel_name": self.args.channel_name or self.args.url,
+                    "channel_url": self.args.url,
+                    "broadcast_id": self.current_broadcast_id,
+                    "language": result.get("language"),
+                    "language_probability": result.get("language_probability"),
+                    "audio_window_seconds": window_seconds,
+                    "transcription_age_ms": age_ms,
+                    **identity,
+                }
+                LOG.info("LOCAL TRANSCRIPT [%s/%s]: %s", result.get("language") or "auto", self.session_id, text)
+                await self.record_event("transcript", text, metadata)
+            finally:
+                audio_queue.task_done()
 
     async def record_event(self, kind: str, text: str, parsed: dict[str, Any] | None = None) -> None:
         payload = {
@@ -490,7 +605,7 @@ class StreamIngest:
             self.status = (
                 f"{self.args.market_type} · {self.args.channel_name or self.args.source_asset} → {target}"
                 f"{mismatch_text} · frames {self.frames_uploaded} · audio chunks {self.audio_chunks}"
-                f" · Gemini {'connected' if self.ai_connected else 'connecting'}"
+                f" · Local AI {'connected' if self.ai_connected else 'connecting'}"
             )[:180]
             heartbeat = {
                 "status": self.status,
@@ -542,36 +657,58 @@ class StreamIngest:
             jpeg = self.latest_frame
             if jpeg is None or time.monotonic() - self.latest_frame_at > 3.5:
                 continue
-            data_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
-            if len(data_url) > MAX_REVIEW_IMAGE_DATA_URL:
-                LOG.warning("Skipped structured review: JPEG is too large for the existing reviewer endpoint. Reduce --max-side to 960.")
+            now_ms = int(time.time() * 1000)
+            evidence_frames = []
+            for frame in list(self.frame_history)[-MAX_VISUAL_EVIDENCE_FRAMES:]:
+                age = (now_ms - int(frame.get("captured_at_unix_ms") or 0)) / 1000.0
+                if age < -2 or age > 20:
+                    continue
+                frame_url = "data:image/jpeg;base64," + base64.b64encode(frame["jpeg"]).decode("ascii")
+                if len(frame_url) <= MAX_REVIEW_IMAGE_DATA_URL:
+                    evidence_frames.append({
+                        "captured_at_unix_ms": int(frame["captured_at_unix_ms"]),
+                        "image_data_url": frame_url,
+                    })
+            if not evidence_frames:
                 continue
+            latest_data_url = evidence_frames[-1]["image_data_url"]
+            # Vision pass is deliberately transcript-free. The independently
+            # transcribed audio is corroborated by process_presenter_segment.
+            visual_profile_context = self.visual_profile if isinstance(self.visual_profile, dict) else {}
             if self.args.market_type == "MT5":
                 body = {
-                    "transcript": self.transcript[-12_000:],
+                    "transcript": "",
                     "symbol": self.args.mt5_symbol,
                     "session_id": self.session_id,
-                    "screenshot_data_url": data_url,
+                    "broadcast_id": self.current_broadcast_id,
+                    "screenshot_data_url": latest_data_url,
+                    "frame_evidence": evidence_frames,
+                    "visual_profile_context": visual_profile_context,
                 }
                 review_endpoint = "/api/analyze-mt5-stream"
             else:
                 body = {
-                    "transcript": self.transcript[-12_000:],
+                    "transcript": "",
                     "underlying": self.args.underlying,
                     "source_asset": self.args.source_asset,
                     "capture_source": "YOUTUBE_DIRECT_STREAM",
+                    "broadcast_id": self.current_broadcast_id,
                     "screen_text": (
-                        "This frame was decoded directly from the YouTube livestream, not from the phone display. "
-                        f"Trusted ingest metadata says the chart/source asset is {self.args.source_asset}; "
-                        f"the app's configured options underlying is {self.args.underlying}."
+                        "Direct YouTube livestream frames; no presenter transcript is included in this visual-only pass. "
+                        f"Trusted ingest source asset={self.args.source_asset}; configured underlying={self.args.underlying}."
                     ),
-                    "screenshot_data_url": data_url,
+                    "screenshot_data_url": latest_data_url,
+                    "frame_evidence": evidence_frames,
+                    "visual_profile_context": visual_profile_context,
                 }
                 review_endpoint = "/api/analyze-stream"
             try:
                 response = await self.http.post(self.api_base + review_endpoint, json=body, timeout=55)
                 response.raise_for_status()
                 result = response.json()
+                # Learn only reusable layout metadata, never historical prices.
+                if isinstance(result.get("visual_profile"), dict):
+                    self.visual_profile = result["visual_profile"]
                 # The backend is the sole execution authority. Preserve its Demo result;
                 # keep a second asset-mismatch guard in the ingest client.
                 if self.args.market_type == "NSE_OPTIONS" and not source_asset_matches(self.args.source_asset, self.args.underlying):
@@ -599,49 +736,43 @@ class StreamIngest:
     async def run_one_connection(self) -> None:
         formats = await self.resolve_stream()
         LOG.info("Resolved stream: %s | source asset=%s | app underlying=%s", formats.title, self.args.source_asset, self.args.underlying)
-        if not source_asset_matches(self.args.source_asset, self.args.underlying):
+        if self.args.market_type == "NSE_OPTIONS" and not source_asset_matches(self.args.source_asset, self.args.underlying):
             LOG.warning("SOURCE-ASSET MISMATCH: %s is not %s. Structured reviews are hard-gated to NO_TRADE.", self.args.source_asset, self.args.underlying)
+        self.current_broadcast_id = formats.video_id
+        self.frame_history.clear()
+        self.latest_frame = None
+        self.latest_frame_at = 0.0
+        self.last_evidence_frame_at = 0.0
         video_proc: asyncio.subprocess.Process | None = None
         audio_proc: asyncio.subprocess.Process | None = None
         try:
             video_proc, audio_proc = await self.start_ffmpeg(formats)
-            template = await self.get_sheet_template()
-            async with websockets.connect(
-                self.ws_url,
-                max_size=24 * 1024 * 1024,
-                open_timeout=25,
-                close_timeout=3,
-                ping_interval=20,
-                ping_timeout=20,
-            ) as ws:
-                setup = build_gemini_setup(self.live_model, self.args.source_asset, self.args.underlying,
-                                           template, self.session_handle, self.args.market_type, self.args.mt5_symbol)
-                await ws.send(json.dumps(setup, separators=(",", ":")))
-                await self.wait_setup_complete(ws)
-                self.ai_connected = True
-                LOG.info("Gemini Live connected (%s). Feeding actual stream audio and video.", self.live_model)
-                tasks = [
-                    asyncio.create_task(self.video_pump(video_proc, ws), name="stream-video"),
-                    asyncio.create_task(self.audio_pump(audio_proc, ws), name="stream-audio"),
-                    asyncio.create_task(self.receive_gemini(ws), name="gemini-receiver"),
-                ]
-                stop_wait = asyncio.create_task(self.stop_event.wait(), name="stop-wait")
-                all_tasks = tasks + [stop_wait]
-                try:
-                    done, _pending = await asyncio.wait(all_tasks, return_when=asyncio.FIRST_COMPLETED)
-                    if stop_wait in done and self.stop_event.is_set():
-                        return
-                    for task in done:
-                        if task is not stop_wait:
-                            error = task.exception()
-                            if error:
-                                raise error
-                            raise RuntimeError(f"{task.get_name()} stopped unexpectedly.")
-                finally:
-                    for task in all_tasks:
-                        if not task.done():
-                            task.cancel()
-                    await asyncio.gather(*all_tasks, return_exceptions=True)
+            audio_queue: asyncio.Queue = asyncio.Queue(maxsize=1)
+            self.ai_connected = True
+            LOG.info("Local AI pipeline active: Qwen=%s | Faster-Whisper=%s", self.live_model,
+                     os.getenv("QP_WHISPER_MODEL", "base"))
+            tasks = [
+                asyncio.create_task(self.video_pump(video_proc), name="stream-video"),
+                asyncio.create_task(self.audio_pump(audio_proc, audio_queue), name="stream-audio-reader"),
+                asyncio.create_task(self.transcribe_audio_queue(audio_queue), name="stream-audio-transcriber"),
+            ]
+            stop_wait = asyncio.create_task(self.stop_event.wait(), name="stop-wait")
+            all_tasks = tasks + [stop_wait]
+            try:
+                done, _pending = await asyncio.wait(all_tasks, return_when=asyncio.FIRST_COMPLETED)
+                if stop_wait in done and self.stop_event.is_set():
+                    return
+                for task in done:
+                    if task is not stop_wait:
+                        error = task.exception()
+                        if error:
+                            raise error
+                        raise RuntimeError(f"{task.get_name()} stopped unexpectedly.")
+            finally:
+                for task in all_tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*all_tasks, return_exceptions=True)
         finally:
             self.ai_connected = False
             await self.stop_process(video_proc)
@@ -649,8 +780,10 @@ class StreamIngest:
 
     async def run(self) -> None:
         health = await self.check_backend()
-        LOG.info("Backend OK · reviewer=%s · Live=%s · live orders=%s · auto execute=%s",
+        self.visual_profile = await self.get_visual_profile()
+        LOG.info("Backend OK · reviewer=%s · Live=%s · saved visual layout=%s · live orders=%s · auto execute=%s",
                  health.get("clip_ai_model"), self.live_model,
+                 self.visual_profile.get("layout_type") or "new/unknown",
                  health.get("live_orders_enabled"), health.get("auto_execute"))
         if health.get("live_orders_enabled") or health.get("auto_execute"):
             LOG.warning("Backend reports a live-order setting enabled. This ingest client still reports DEMO mode and never calls an order endpoint; verify the backend kill switch/settings before use.")
@@ -715,7 +848,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--underlying", choices=("NIFTY", "BANKNIFTY"), default="NIFTY",
                         help="App's supported options underlying; must match the actual stream asset for signal review")
     parser.add_argument("--fps", type=float, default=2.0, help="JPEG dashboard frames per second (0.5–5; default 2)")
-    parser.add_argument("--gemini-fps", type=float, default=1.0, help="Video frames sent to Gemini Live per second (default 1)")
+    parser.add_argument("--gemini-fps", type=float, default=1.0, help="Legacy compatibility option; local vision reviews use the shared backend scheduler")
     parser.add_argument("--max-side", type=int, default=1280, help="Maximum JPEG dimension in pixels (960–1920)")
     parser.add_argument("--jpeg-quality", type=int, default=85, help="JPEG quality 60–95 (default 85)")
     parser.add_argument("--review-seconds", type=int, default=8, help="Structured reviewer interval in seconds (default 8)")
@@ -756,10 +889,10 @@ async def async_main() -> int:
         except NotImplementedError:
             signal.signal(sig, lambda *_: ingest.request_stop())
     try:
-        LOG.info("QUANT PILOT direct stream ingest starting. No phone screen or microphone capture is used.")
+        LOG.info("QUANT PILOT direct stream ingest starting with local Qwen3-VL + Faster-Whisper. No Gemini key is used.")
         LOG.info("Dashboard/backend: %s | channel: %s | category: %s | source asset: %s | app underlying: %s", args.api_base, args.channel_name or args.url, args.market_type, args.source_asset, args.underlying)
         if args.market_type == "MT5":
-            LOG.info("MT5 channel is analysis-only. An operator must approve a candidate for the IC Markets DEMO bridge; REAL stays locked.")
+            LOG.info("MT5 channel uses automatic DEMO/LIVE routing after same-broadcast video-first and audio confirmation; no per-trade approval is required.")
         await ingest.run()
         LOG.info("Stream ingest stopped cleanly.")
         return 0

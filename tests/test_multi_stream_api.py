@@ -38,10 +38,10 @@ class MultiStreamApiTests(unittest.TestCase):
                     self.assertEqual(catalog.json()["count"], 34)
                     self.assertEqual(catalog.json()["max_channels"], 50)
 
-                    limit = client.post("/api/multi-streams/settings", json={"active_limit": 8})
+                    limit = client.post("/api/multi-streams/settings", json={"active_limit": 1})
                     self.assertEqual(limit.status_code, 200)
-                    self.assertEqual(limit.json()["active_limit"], 8)
-                    excessive = client.post("/api/multi-streams/settings", json={"active_limit": 9})
+                    self.assertEqual(limit.json()["active_limit"], 1)
+                    excessive = client.post("/api/multi-streams/settings", json={"active_limit": 2})
                     self.assertEqual(excessive.status_code, 422)
 
                     added = client.post("/api/multi-streams/channels", json={
@@ -85,12 +85,12 @@ class MultiStreamApiTests(unittest.TestCase):
                         "source_session_id": "fake-nse-session-0001",
                         "source_instruction_id": instruction["id"],
                     })
-                    self.assertEqual(forged.status_code, 409)
+                    self.assertEqual(forged.status_code, 422)
                     unknown = client.post("/api/mt5/signals", json={
                         "source_session_id": candidate_session,
                         "source_instruction_id": "unknown-instruction-id",
                     })
-                    self.assertEqual(unknown.status_code, 404)
+                    self.assertEqual(unknown.status_code, 422)
                     created = client.post("/api/mt5/signals", json=candidate)
                     self.assertEqual(created.status_code, 200)
                     signal_id = created.json()["signal_id"]
@@ -104,11 +104,10 @@ class MultiStreamApiTests(unittest.TestCase):
                     self.assertTrue(duplicate.json()["duplicate"])
                     self.assertEqual(duplicate.json()["signal_id"], signal_id)
 
-                    live = client.post(f"/api/mt5/signals/{signal_id}/approve", json={"mode": "LIVE"})
-                    self.assertEqual(live.status_code, 423)
-                    demo = client.post(f"/api/mt5/signals/{signal_id}/approve", json={"mode": "DEMO"})
-                    self.assertEqual(demo.status_code, 200)
-                    self.assertEqual(demo.json()["status"], "APPROVED")
+                    no_manual_approval = client.post(f"/api/mt5/signals/{signal_id}/approve", json={"mode": "DEMO"})
+                    self.assertEqual(no_manual_approval.status_code, 410)
+                    self.assertTrue(created.json()["manual_approval_required"] is False)
+                    self.assertEqual(listed_signal["status"], "READY")
 
                     bridge_headers = {"X-QP-MT5-Token": "test-mt5-bridge-token"}
                     wrong_broker = client.get("/api/mt5/bridge/next.txt", params={
@@ -117,16 +116,28 @@ class MultiStreamApiTests(unittest.TestCase):
                     }, headers=bridge_headers)
                     self.assertEqual(wrong_broker.status_code, 423)
                     self.assertTrue(wrong_broker.text.startswith("LOCKED|"))
+                    # Global emergency stop suppresses fresh MT5 entries too;
+                    # clearing it releases the existing validated instruction.
+                    stopped = client.post("/api/live/kill", json={})
+                    self.assertEqual(stopped.status_code, 200)
+                    halted_next = client.get("/api/mt5/bridge/next.txt", params={
+                        "symbol": "XAUUSD", "account_mode": "DEMO",
+                        "terminal_login": "12345", "terminal_server": "ICMarketsSC-Demo",
+                    }, headers=bridge_headers)
+                    self.assertEqual(halted_next.text, "EMPTY")
+                    resumed = client.post("/api/live/resume", json={})
+                    self.assertEqual(resumed.status_code, 200)
                     next_signal = client.get("/api/mt5/bridge/next.txt", params={
                         "symbol": "XAUUSD", "account_mode": "DEMO",
                         "terminal_login": "12345", "terminal_server": "ICMarketsSC-Demo",
                     }, headers=bridge_headers)
                     self.assertEqual(next_signal.status_code, 200)
-                    self.assertTrue(next_signal.text.startswith(signal_id + "|XAUUSD|BUY|"))
+                    self.assertTrue(next_signal.text.startswith("ENTRY|" + signal_id + "|XAUUSD|BUY|"))
                     placed = client.post("/api/mt5/bridge/result", headers=bridge_headers, json={
                         "signal_id": signal_id, "status": "PLACED", "ticket": 987654,
                         "volume": 0.01, "fill_price": 0, "retcode": 10008,
                         "message": "Broker accepted, fill not yet confirmed.",
+                        "terminal_server": "ICMarketsSC-Demo", "account_mode": "DEMO",
                     })
                     self.assertEqual(placed.status_code, 200)
                     queue_after_placed = client.get("/api/mt5/signals").json()
@@ -139,6 +150,7 @@ class MultiStreamApiTests(unittest.TestCase):
                         "signal_id": signal_id, "status": "EXECUTED", "ticket": 987655,
                         "volume": 0.01, "fill_price": 2000.2, "retcode": 10009,
                         "message": "Demo fill confirmed with protective stops.",
+                        "terminal_server": "ICMarketsSC-Demo", "account_mode": "DEMO",
                     })
                     self.assertEqual(final_fill.status_code, 200)
                     final_queue_item = next(row for row in client.get("/api/mt5/signals").json()["signals"] if row["id"] == signal_id)
@@ -148,7 +160,7 @@ class MultiStreamApiTests(unittest.TestCase):
 
                     bridge_status = client.get("/api/mt5/status")
                     self.assertEqual(bridge_status.status_code, 200)
-                    self.assertFalse(bridge_status.json()["real_execution_released"])
+                    self.assertTrue(bridge_status.json()["real_execution_released"])
 
                     # Each channel owns its own frame; the dashboard cannot read another channel's image.
                     stream_id = "my-new-channel-mt5"

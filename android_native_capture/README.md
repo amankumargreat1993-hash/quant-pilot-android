@@ -1,7 +1,5 @@
-# Legacy Android screen-capture companion (not used in V5.7.0)
+# QUANT PILOT Android remote monitor
 
-This folder is retained only for source compatibility with the older QUANT PILOT capture APK. **It is not part of the current V5.7.0 workflow.** The user-selected architecture is direct YouTube stream ingest with `yt-dlp` + FFmpeg in Termux; the Android phone is the remote dashboard/controller and must not capture its own screen or microphone for that path.
+This Android app is a lightweight WebView client for the QUANT PILOT Windows dashboard. Windows runs FastAPI, local Qwen/Whisper inference, YouTube ingestion and the Demo-only trade workflow. The phone renders the dashboard over a trusted private Wi-Fi LAN; it does not capture the phone screen or place trades.
 
-Do not install or start this legacy companion for current multi-stream monitoring. Open the Termux backend dashboard in Chrome instead. The legacy APK's package ID is intentionally retained so any already-installed old app is not broken by a namespace change. Its UI and permissions are not a current release acceptance target.
-
-Real-money broker execution remains hard-locked in the backend even if legacy UI assets contain old mode labels.
+Build using the repository GitHub Actions workflow **Build QUANT PILOT Android remote-monitor APK**. Download artifact `QUANT_PILOT_ANDROID_REMOTE_MONITOR_APK` from a successful run. See `BUILD_NATIVE_APK.md` and `../docs/ANDROID_REMOTE_MONITOR.md`.

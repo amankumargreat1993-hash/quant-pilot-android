@@ -17,30 +17,41 @@ from pydantic import ValidationError  # noqa: E402
 
 
 class ReleaseSafetyTests(unittest.TestCase):
-    def test_real_release_constant_overrides_env_opt_in(self):
-        with patch.dict(os.environ, {"LIVE_ORDERS_ENABLED": "1", "AUTO_EXECUTE": "1"}):
-            self.assertFalse(main.REAL_EXECUTION_RELEASED)
-            self.assertFalse(main.live_orders_enabled())
+    def test_live_execution_release_is_separate_from_emergency_halt(self):
+        with patch.dict(os.environ, {"LIVE_ORDERS_ENABLED": "0", "AUTO_EXECUTE": "0"}):
+            self.assertTrue(main.REAL_EXECUTION_RELEASED)
+            self.assertTrue(main.live_orders_enabled())
 
     def test_real_order_submission_fails_before_broker_access(self):
         with patch.dict(os.environ, {"LIVE_ORDERS_ENABLED": "1"}):
             with self.assertRaises(main.HTTPException) as caught:
                 main.submit_option_buy("ZERODHA", "NIFTYTEST", 1, 25, 100, 90)
-        self.assertEqual(caught.exception.status_code, 423)
+        self.assertEqual(caught.exception.status_code, 503)
 
     def test_health_identifies_direct_ingest_and_remote_phone_role(self):
         health = main.health()
-        self.assertEqual(health["version"], "5.7.0")
+        self.assertEqual(health["version"], "6.0.0-auto-execution")
         self.assertEqual(health["screen_capture"], "disabled-direct-stream-ingest-only")
         self.assertEqual(health["phone_role"], "remote_dashboard_controller")
         self.assertEqual(health["ingest_mode"], "youtube_yt_dlp_ffmpeg")
-        self.assertFalse(health["live_orders_enabled"])
+        self.assertTrue(health["live_orders_enabled"])
 
-    def test_execution_settings_reject_live_mode(self):
-        with self.assertRaises(ValidationError):
-            main.ExecutionSettingsBody(mode="LIVE", broker="ZERODHA")
-        body = main.ExecutionSettingsBody(mode="DEMO", broker="ZERODHA")
-        self.assertEqual(body.mode, "DEMO")
+    def test_execution_settings_accept_demo_and_live_automatic_modes(self):
+        demo = main.ExecutionSettingsBody(mode="DEMO", broker="ZERODHA")
+        live = main.ExecutionSettingsBody(mode="LIVE", broker="ANGELONE")
+        self.assertEqual(demo.mode, "DEMO")
+        self.assertEqual(live.mode, "LIVE")
+        self.assertEqual(live.broker, "ANGELONE")
+
+    def test_release_source_validation_matches_automatic_demo_and_live_contract(self):
+        root = Path(__file__).resolve().parents[1]
+        validator = (root / "scripts" / "validate_source.sh").read_text(encoding="utf-8")
+        ingest = (root / "backend" / "stream_ingest.py").read_text(encoding="utf-8")
+        self.assertIn("REAL_EXECUTION_RELEASED = True", (root / "backend" / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("MT5_REAL_EXECUTION_RELEASED = True", (root / "backend" / "mt5_bridge.py").read_text(encoding="utf-8"))
+        self.assertIn("automatic DEMO/LIVE", validator)
+        self.assertIn("no per-trade approval", ingest)
+        self.assertNotIn("operator must approve", ingest)
 
     def test_entry_trade_receipt_can_be_recovered_after_process_restart(self):
         with tempfile.TemporaryDirectory() as temp:

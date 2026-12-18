@@ -1,26 +1,19 @@
-QUANT PILOT V5.7.0 — SAFE START (ANDROID + WINDOWS MT5 DEMO)
+QUANT PILOT — START / STOP
+==========================
+FIRST INSTALL
+1. Extract the ZIP to a new folder.
+2. Double-click INSTALL_QUANT_PILOT.bat.
+3. Configure broker API credentials and local MT5 bridge token in backend/.env only. Never share them.
+4. Compile and attach mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5 in MetaEditor for MT5 execution.
 
-ANDROID / TERMUX
-1. Extract this release into a NEW folder. Back up your existing backend/.env, quant_pilot_demo.sqlite3 and runtime channel/settings files before replacing anything.
-2. Install dependencies once: pkg update -y && pkg upgrade -y; pkg install python ffmpeg deno git curl -y.
-3. In backend: python -m pip install -r requirements.txt; python -m pip install --upgrade 'yt-dlp[default]' yt-dlp-ejs.
-4. Copy backend/.env.example to backend/.env. Enter Gemini/broker credentials locally only. Never upload .env or secrets.
-5. Start: cd ~/quant-pilot-android-main && bash scripts/start_backend.sh
-6. Open http://127.0.0.1:8000 in Chrome. Use the multi-channel dashboard. Phone is the remote controller; direct YouTube audio/video is fetched by yt-dlp + FFmpeg.
-7. Start with one stream, then 2–4. There are up to 50 saved channels and a hard active limit of 8; 8 has not been stress-tested on the phone.
+DAILY USE
+- Double-click START_QUANT_PILOT.bat.
+- Open http://127.0.0.1:8000
+- Choose DEMO or LIVE and the NSE broker (Zerodha/Angel One); for MT5, attach the EA to exact IC Markets symbol chart(s).
+- Use each detected livestream's Start and Stop button. Valid video-first/audio-confirmed calls are routed automatically; there is no manual approval per trade.
+- Review the dashboard Trade Journal and broker order book / MT5 Trade and Journal.
 
-WINDOWS / IC MARKETS MT5
-1. Run IC Markets MT5 desktop on Windows and sign in to a DEMO account.
-2. Copy mt5/Experts/ICMarkets_QuantPilot_Bridge.mq5 into the terminal's MQL5/Experts folder; compile with MetaEditor F7.
-3. Whitelist the phone backend URL in MT5 WebRequest settings. Set QP_MT5_BRIDGE_TOKEN in backend/.env and the matching EA input locally.
-4. Select exact symbol and MT5 stream. Only a validated presenter ENTRY can be queued. Manually approve DEMO on the phone dashboard.
-5. Inspect order history, actual fills and protective exits in MT5. PLACED is not a fill. The EA requires further actual-terminal fill/reconnect acceptance before unattended use.
+STOP
+Double-click STOP_QUANT_PILOT.bat. Emergency Halt in dashboard blocks new entries; open positions should remain under broker-side SL/TP and the management supervisor/EA while services are running. For emergency disconnection, use the broker terminal/app.
 
-SAFETY
-- NSE/BANKNIFTY and MT5 real-money order execution are hard-locked.
-- Remain in DEMO for at least one month. Do not change the code lock or use real-money credentials for execution.
-- Never expose the unauthenticated dashboard on a public IP. Use private LAN/VPN and firewall restrictions.
-- Preserve your database and runtime channel/settings files when updating.
-
-VALIDATION
-See IMPLEMENTATION_STATUS.md and VALIDATION_REPORT.md. Automated source suite: 93 tests passing; physical Android, MetaEditor and IC Markets Demo acceptance remain pending.
+24/7: PC must remain powered, awake, online and user signed in. Sleep/hibernate or terminal/network/broker disconnects will pause service. Never expose backend port 8000 publicly.

@@ -1,35 +1,44 @@
-# QUANT PILOT V5.7.0 — implementation and acceptance status
+# QUANT PILOT implementation status — current source snapshot
 
-## Implemented in this source candidate
+## Implemented in source
+- Windows CPU-local vision (Qwen3-VL 2B Q4) and audio ASR (Faster-Whisper base int8), one active full-analysis feed on the target PC.
+- YouTube preset/custom search every 15 minutes, per-video live-state check every 60 seconds, saved channels, current broadcast resolver and individual Start/Stop controls.
+- Up to four time-ordered visual frames, channel-specific layout hints, exact literal field citations, broadcast identity checks and video-first/audio-independent command corroboration.
+- Current spreadsheet/trade-log rows can support—but never override—the live chart. Advertisements/unrelated/unknown/stale/mismatched content force WAIT.
+- Automatic DEMO and LIVE order routing without per-trade approval for Zerodha Kite, Angel One SmartAPI and IC Markets MT5.
+- Durable NSE entry/exit order state, partial fills, stable tags, stop verification/recreation, residual protection, trailing/partial/full lifecycle and restart reconciliation.
+- MT5 automatic entry/action queues, exact IC Markets server/account mode/symbol/ticket, EA-side trailing/partial/full exit and terminal journal receipts.
+- Consolidated dashboard journal, per-feed controls, emergency halt, channel provenance and lifecycle events.
+- Distinct synthesized DEMO and REAL sound alerts for confirmed entries, partial exits, full exits, protective-stop fills and emergency exits; idempotent alert journal prevents duplicate sounds on reconnect.
+- Windows 10 14393 installer uses local CPU llama.cpp and preserves existing credentials/database/settings; Qwen integrity failure triggers fresh-download retry.
+- Pre-migration SQLite backups use POSIX mode 0600 or a verified restrictive Windows NTFS DACL (current account, LocalSystem and local Administrators; inherited permissions removed).
 
-- Android/Termux FastAPI backend and browser dashboard; phone acts as remote controller.
-- Direct public YouTube stream ingest with yt-dlp + FFmpeg and separate worker/session state for each channel/category pair.
-- Up to 50 saved channels and 1–8 active workers (default 4).
-- Independent market contexts for NIFTY/BANKNIFTY options and exact-symbol IC Markets MT5 streams.
-- Presenter command extraction/validation with exact transcript evidence, explicit/current instruction requirements, contradiction/historical/hypothetical/negation rejection and minimum confidence checks.
-- Durable presenter ledger, audit transitions, duplicate/reconnect suppression and restart-safe paper-entry receipt recovery.
-- NIFTY/BANKNIFTY Demo lifecycle: ENTRY, tighten-only MODIFY_SL, MODIFY_TARGET, whole-lot PARTIAL_EXIT, FULL_EXIT and exact same-session CANCEL.
-- Fresh broker REST quote checks before opening or changing a Demo paper position; configured risk and open-position caps.
-- MT5 presenter-only queue creation, exact symbol match, manual Demo approval, server/account mode checks, authenticated EA bridge and visible `PLACED` versus `EXECUTED` distinction.
-- SQLite integrity verification and pre-migration backups.
-- Environment and code-level hard locks preventing real-money NSE and MT5 orders in this release.
+## Validation performed in this build container
+- Python backend compile and complete unit test suite: **233/233 passed** in this build container.
+- JavaScript syntax checks: run during packaging.
+- Installer source is inspected and package ZIP integrity checked.
+- Windows ACL command sequence is covered by a mocked regression test; a live Windows ACL test was not possible in this build container.
 
-## Automated validation in this environment
+## Not validated in this environment
+- Actual Windows 10 build 14393 install/runtime, live NTFS ACL application on the target PC, model throughput and 24/7 soak.
+- Real Zerodha/Angel One broker login, order acceptance, exchange fills, account-specific order types/static-IP registration.
+- MetaEditor MQL5 compile and actual IC Markets DEMO/REAL terminal orders/fills/exits.
+- Compiled Android APK (source and Actions workflow are included).
+- YouTube ad-skip click (not supported by the documented player API; app classifies ad breaks and pauses analysis).
 
-- Python source compilation: passed.
-- Browser JavaScript syntax (`node --check` for all `backend/static/*.js`): passed.
-- `scripts/validate_source.sh`: passed.
-- Python unit/API suite: 93 tests passed.
+This is a source release with fixture/fake-adapter tests, not a broker-certified production deployment. Do not mistake a passing unit test or an order request for a broker-confirmed fill.
 
-## Not yet accepted on target devices/accounts
+Sound note: browser autoplay policies require the dashboard to be open and one user interaction (for example, clicking Start on a stream) before sound playback. The Fill sounds toggle is ON by default.
 
-- Windows MetaEditor compilation of `ICMarkets_QuantPilot_Bridge.mq5`.
-- Actual IC Markets Demo terminal connection, contract specification checks, fills, stop/target verification, partial fills and delayed/reconnect reconciliation.
-- Physical Android 15/Moto G45 Termux/PWA installation, wake-lock, battery/thermal, background behaviour and multi-stream stability.
-- Actual user's Gemini, YouTube, Zerodha Kite and Angel One authentication/API session tests.
-- Sustained 4–8 active streams on the phone; 50 is the saved-channel catalogue size, not a tested active concurrency target.
-- Month-long Demo forward testing and strategy performance evaluation.
+- Windows PowerShell unittest execution now uses Start-Process with separate stdout/stderr redirection. Normal unittest progress on stderr cannot become NativeCommandError; the process ExitCode alone decides pass/fail. Full stdout/stderr are retained in the Windows log directory.
 
-## Release interpretation
+- Windows Git staged-whitespace normalization added; strict cached diff validation retained.
 
-This is a **tested source release candidate**, not a production-certified trading system. Real-money execution remains unavailable. Keep Demo mode for at least one month and do not attempt to bypass the locks. Do not run unattended MT5 execution until the terminal-side order/fill reconciliation gate is implemented and validated.
+
+## Windows retry and channel-catalogue correction (2026-12-18)
+- The shipped 34-channel catalogue test now isolates the immutable default catalogue from the user's restored runtime channel file. A separate regression test verifies that custom saved channels are still merged, while they no longer change the 13 NSE-only / 20 MT5-only / 1 shared baseline assertion.
+- Installer retries reuse the existing `%USERPROFILE%\QUANT-PILOT-WINDOWS` Git checkout and Python `.venv` when its origin matches the project. `git reset --mixed` updates the base without deleting working-tree files or local runtime state.
+- The installer checks installed package versions and skips pip installation when requirements already match; it no longer upgrades pip on every retry.
+- Existing Qwen GGUF files are checked for minimum size and `GGUF` magic. When both cached model files pass, the Hugging Face API/download step is skipped.
+- Faster-Whisper, dependency and Hugging Face checks use redirected child-process output so warnings do not become terminating PowerShell errors.
+- The complete source suite passes 233 tests in the build container. Windows PowerShell execution and actual on-device model loading remain unverified here.

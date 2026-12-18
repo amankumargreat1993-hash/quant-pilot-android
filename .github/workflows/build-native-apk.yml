@@ -1,4 +1,4 @@
-name: Build legacy QUANT PILOT screen-capture companion APK
+name: Build QUANT PILOT Android remote-monitor APK
 
 on:
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QUANT_PILOT_LEGACY_SCREEN_CAPTURE_DEBUG_APK
+          name: QUANT_PILOT_ANDROID_REMOTE_MONITOR_APK
           path: android_native_capture/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

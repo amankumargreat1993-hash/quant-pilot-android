@@ -242,8 +242,47 @@ def validate_presenter_command(
                 else:
                     payload.update(symbol=symbol, direction=direction, entry_price=entry, stop_loss=stop, target=target)
             else:
-                reason = "MT5 lifecycle commands are not enabled until ticket/volume reconciliation is implemented."
+                payload["target_trade_id"] = str(candidate.get("target_trade_id") or "").strip()[:80] or None
+                if not payload["target_trade_id"]:
+                    reason = "MT5 lifecycle action requires an exact open position ticket from this stream."
+                elif command_type == "MODIFY_SL":
+                    stop = _finite_positive(candidate.get("stop_loss"))
+                    if stop is None:
+                        reason = "MT5 MODIFY_SL requires a positive new stop-loss."
+                    else:
+                        payload["stop_loss"] = stop
+                elif command_type == "MODIFY_TARGET":
+                    target = _finite_positive(candidate.get("target"))
+                    if target is None:
+                        reason = "MT5 MODIFY_TARGET requires a positive new target."
+                    else:
+                        payload["target"] = target
+                elif command_type == "PARTIAL_EXIT":
+                    try:
+                        quantity = float(candidate.get("quantity"))
+                    except (TypeError, ValueError):
+                        quantity = 0.0
+                    if not math.isfinite(quantity) or quantity <= 0:
+                        reason = "MT5 PARTIAL_EXIT requires a positive broker volume."
+                    else:
+                        payload["quantity"] = quantity
+                elif command_type == "FULL_EXIT":
+                    pass
+                elif command_type == "CANCEL":
+                    reason = "MT5 CANCEL of an entry is not supported after terminal claim; use FULL_EXIT for an open position."
+                else:
+                    reason = f"Unsupported MT5 presenter command: {command_type}."
 
+    sync = candidate.get("audio_video_sync") if isinstance(candidate.get("audio_video_sync"), dict) else {}
+    payload["audio_video_sync"] = {
+        "audio_segment_id": str(sync.get("audio_segment_id") or source_segment_id)[:120],
+        "visual_review_age_seconds": sync.get("visual_review_age_seconds") if isinstance(sync.get("visual_review_age_seconds"), (int, float)) else None,
+        "visual_confirmed": sync.get("visual_confirmed") is True,
+        "entry_visual_confirmed": sync.get("entry_visual_confirmed") is True,
+        "matched_visual_fields": [str(x)[:40] for x in sync.get("matched_visual_fields", [])[:12]] if isinstance(sync.get("matched_visual_fields"), list) else [],
+        "result": str(sync.get("result") or "WAIT")[:20],
+        "contradictions": [str(x)[:240] for x in sync.get("contradictions", [])[:12]] if isinstance(sync.get("contradictions"), list) else [],
+    }
     payload["fingerprint"] = command_fingerprint(payload)
     payload["valid"] = not bool(reason)
     payload["status"] = "VALIDATED" if not reason else "WAITING"

@@ -1,3 +1,5 @@
+> Historical release notes only. Superseded by the current automatic DEMO/LIVE implementation documented in README.md.
+
 # QUANT PILOT V5.6.0 — multi-channel and IC Markets MT5
 
 ## Added

@@ -1,3 +1,5 @@
+> Historical release notes only. Superseded by the current automatic DEMO/LIVE implementation documented in README.md.
+
 # QUANT PILOT V5.7.0 — Presenter-gated Demo and release hardening
 
 - Added a durable presenter instruction ledger with stable segment identity, transcript evidence, confidence/current/explicit/ambiguity checks, audit events, duplicate suppression and restart recovery.

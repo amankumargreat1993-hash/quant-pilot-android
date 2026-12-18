@@ -1,0 +1,31 @@
+QUANT PILOT — Windows PowerShell Hugging Face warning fix
+=========================================================
+
+Root cause
+----------
+Windows PowerShell 5.1 can promote stderr from a native Python process into a
+NativeCommandError when the process is piped through `2>&1 | Tee-Object` while
+$ErrorActionPreference is Stop. huggingface_hub writes its unauthenticated
+rate-limit warning to stderr even for public repositories. That warning alone
+does not mean the model download failed.
+
+Fix
+---
+The installer now starts the Python downloader with Start-Process and separate
+stdout/stderr redirection. It decides success using the Python process exit
+code, then verifies the expected model files. Diagnostic stderr is preserved
+in %LOCALAPPDATA%\QUANT-PILOT\logs\qwen-download.txt. Partial Hugging Face
+cache files are retained for resumable retries. A HF_TOKEN is optional for this
+public model; it is not required merely to suppress the warning.
+
+Regression coverage
+-------------------
+The installer source regression test checks separate native-stream capture,
+exit-code checking, partial-cache retention and removal of the old PowerShell
+pipeline that caused the NativeCommandError.
+
+Windows validation note
+-----------------------
+This source fix is covered by package tests, but this build environment does
+not provide Windows PowerShell 5.1. A successful installation on the user's
+Windows machine is not claimed until the installer completes there.

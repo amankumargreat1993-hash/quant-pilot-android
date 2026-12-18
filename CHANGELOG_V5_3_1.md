@@ -1,3 +1,5 @@
+> Historical release notes only. Superseded by the current automatic DEMO/LIVE implementation documented in README.md.
+
 # QUANT PILOT V5.4.0 change log
 
 - Added a visible dashboard panel that displays the actual latest JPEG screen frame received from the native Android companion.

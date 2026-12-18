@@ -1,0 +1,17 @@
+QUANT PILOT — WINDOWS TEST RUNNER STDERR FIX
+
+Fixed the Windows PowerShell 5.1 installer failure where Python unittest progress
+written to stderr (for example, `test_name ... ok`) was promoted to a terminating
+NativeCommandError even when the test suite was passing.
+
+The installer now launches unittest using Start-Process with separate stdout and
+stderr log files. It reads the child process ExitCode directly, combines both streams
+into %LOCALAPPDATA%\QUANT-PILOT\logs\windows-unit-tests.txt, and only aborts when
+the actual process exit code is non-zero. No HF_TOKEN is required for this fix; the
+previous Qwen model cache is retained.
+
+The full test output is stored in windows-unit-tests.txt; separate stdout/stderr copies are retained next to it. The script splits combined diagnostics using a CRLF/LF-safe regular expression.
+
+This patch was source-tested and the complete Python suite was rerun in the build
+container. Windows PowerShell 5.1 execution itself is not available in this build
+container, so the target-PC installer remains unverified here.

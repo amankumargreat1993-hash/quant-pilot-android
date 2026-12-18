@@ -1,21 +1,11 @@
-# Build QUANT PILOT Capture APK
+# Build QUANT PILOT Android remote-monitor APK
 
-This repository contains source, not a precompiled APK. Build a debug APK with Android Studio (JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Gradle 8.9) or use the included GitHub Actions workflow.
+The repo GitHub Actions workflow builds the debug APK with Java 17, Android SDK 35 and Gradle 8.9. After the remote-monitor source is committed and pushed, open GitHub Actions, select **Build QUANT PILOT Android remote-monitor APK**, and download `QUANT_PILOT_ANDROID_REMOTE_MONITOR_APK`. The artifact ZIP contains `app-debug.apk`.
 
-## GitHub Actions (recommended)
+For a local build, install Android SDK Platform 35, Build Tools 35.0.0, JDK 17 and Gradle 8.9, then run from this directory:
 
-Push the project to a GitHub repository. The workflow `.github/workflows/build-native-apk.yml` runs on push changes under `android_native_capture/` or when the workflow changes, and on `workflow_dispatch`. It runs `:app:assembleDebug` and uploads `app-debug.apk` as artifact `QUANT_PILOT_V5_4_0_CAPTURE_DEBUG_APK`.
-
-Open GitHub -> repository -> Actions -> latest successful `Build QUANT PILOT Capture APK` run -> Artifacts. Download and unzip the artifact.
-
-## Android Studio
-
-Open the `android_native_capture/` folder as a Gradle project, sync, and run:
-
-```bash
+```powershell
 gradle --no-daemon :app:assembleDebug
 ```
 
-Output: `app/build/outputs/apk/debug/app-debug.apk`.
-
-This is a debug APK, not a Play Store-ready signed release.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`. The app connects to the Windows dashboard URL entered at first launch. It is a remote monitor, not the old screen-capture client.

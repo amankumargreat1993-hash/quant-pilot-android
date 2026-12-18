@@ -1,14 +1,14 @@
 plugins { id 'com.android.application' }
 
 android {
-    namespace 'ai.sumedhhkumar.quantpilot'
+    namespace 'ai.amankumar.quantpilot'
     compileSdk 35
     defaultConfig {
-        applicationId 'ai.sumedhhkumar.quantpilot'
+        applicationId 'ai.amankumar.quantpilot'
         minSdk 29
         targetSdk 35
-        versionCode 5
-        versionName '1.3.0'
+        versionCode 6
+        versionName '1.4.0-monitor'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -16,6 +16,4 @@ android {
     }
 }
 
-dependencies {
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-}
+dependencies { }

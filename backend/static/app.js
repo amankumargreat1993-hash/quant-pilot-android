@@ -192,17 +192,17 @@ function renderBrokerMode(){
   $('realAccountSummary').classList.toggle('hidden',!real);
   const armed=real&&liveOrdersEnabled;
   $('openLive').disabled=!armed;
-  $('openLive').textContent=armed?'Send REAL limit buy + protective SL':'REAL API ORDERS LOCKED';
-  setText('modePill',real?`REAL ACCOUNT · ${b} · ${armed?'ORDERS ARMED':'ORDERS LOCKED'}`:'DEMO · VIRTUAL MONEY');
+  $('openLive').textContent=armed?'LIVE automatic route ready':'LIVE route waiting for broker / recovery';
+  setText('modePill',real?`REAL AUTO · ${b} · ${armed?'ROUTE READY':'WAITING FOR CONNECTION / RECOVERY'}`:'DEMO · AUTOMATIC PAPER');
   setText('modeHelp',real
-    ?(armed?'Live orders are armed. Each buy also sends a broker SL-M. Use the kill switch to stop new orders.':'REAL ACCOUNT is read-only in this release. Environment flags cannot unlock the live-order path.')
+    ?(armed?'Automatic LIVE broker execution is selected. Validated presenter entries route without per-trade approval; the lifecycle manager reconciles fills and protective orders.':'LIVE mode selected; connect the chosen broker and resolve any critical recovery before entries can route.')
     :'DEMO mode uses virtual capital and simulated positions. No broker order is sent.');
   setText('liveLockState',armed
     ?'Orders are armed. Limit must be within 2% of live LTP. Estimated SL loss cannot exceed MAX_RISK_PER_TRADE. Static IP must be registered with the broker.'
-    :'REAL orders are hard-locked in code. Demo paper execution remains available; do not change live-order flags.');
+    :'DEMO mode selected. NSE uses the automatic paper lifecycle; IC Markets MT5 requires a matching Demo terminal.' )
   setText('liveNotice',real
-    ?(armed?'REAL ACCOUNT armed. A wrong signal can lose real money up to your risk cap.':'REAL ACCOUNT is read-only. Live order placement is blocked in code until the protective-exit manager and broker checks are complete.')
-    :'Switch to REAL ACCOUNT only after the broker is connected and you accept the risk cap.');
+    ?(armed?'REAL ACCOUNT selected. Automatic orders execute without per-trade approval when the connected broker accepts them.':'REAL mode selected; a broker connection or recovery condition is preventing new orders.')
+    :'Automatic DEMO execution is selected. Start a detected livestream to run the AI decision pipeline.');
   if(real) refreshRealAccount();
 }
 $('kiteLogin').onclick=()=>{window.location.href='/kite/login';};
@@ -223,7 +223,7 @@ async function refreshStatus(){
     maxRiskPerTrade=Number(h.max_risk_per_trade||1000); maxOpenPositions=Number(h.max_open_positions||3);
     liveOrdersEnabled=!!h.live_orders_enabled;
     aiConfigured=!!h.ai_configured;
-    setText('aiStatus',aiConfigured?`AI model configured · ${h.ai_model||'ready'} · multimodal review available`:'AI model not configured · capture and local text extraction still work; add GEMINI_API_KEY in backend/.env.');
+    if(h.local_ai_configured){try{const local=await api('/api/local-ai/status');const ready=!!(local.ollama_connected&&local.vision_model_available&&local.whisper_package_installed);setText('aiStatus',ready?`Local AI ready · ${local.vision_model} + Faster-Whisper ${local.whisper_model} · shared inference lanes`:`Local AI needs attention · llama.cpp ${local.llamacpp_connected?'online':'offline'} · Qwen ${local.vision_model_available?'ready':'missing'} · Whisper package ${local.whisper_package_installed?'installed':'missing'}`);}catch(localError){setText('aiStatus','Local AI status unavailable: '+localError.message);}}else{setText('aiStatus',aiConfigured?`AI model configured · ${h.ai_model||'ready'}`:'Local AI not configured · set QP_AI_PROVIDER=LOCAL in backend/.env.');}
     renderBrokerMode();
   }catch(e){setText('serverState','Backend not responding');setText('brokerState',e.message);}
 }
@@ -316,8 +316,21 @@ async function refreshAccount(){
 }
 function renderTrades(rows){
   const open=rows.filter(x=>x.status==='OPEN'),closed=rows.filter(x=>x.status==='CLOSED');
-  $('positions').innerHTML=open.length?open.map(x=>`<div class="trade"><div class="trade-top"><b>${x.underlying} ${x.symbol}</b><span class="pill green">OPEN · PAPER</span></div><p>${x.broker} · Entry ${money(x.entry)} · LTP ${money(x.current_ltp)} · SL ${money(x.stop_loss)} · Target ${money(x.target)} · Qty ${x.quantity}</p><p>Open P&amp;L ${money((Number(x.current_ltp||x.entry)-Number(x.entry))*Number(x.quantity)-Number(x.costs))}</p><button class="secondary full" onclick="window.closePaper('${x.id}',${x.token?'true':'false'})">Close demo position</button></div>`).join(''):'No open demo positions.';
-  $('journal').innerHTML=closed.length?`<table><thead><tr><th>Contract</th><th>Entry → Exit</th><th>Qty</th><th>P&amp;L</th><th>Exit</th></tr></thead><tbody>${closed.map(x=>`<tr><td>${x.symbol}</td><td>${money(x.entry)} → ${money(x.exit)}</td><td>${x.quantity}</td><td class="${Number(x.pnl)>=0?'goodtxt':'badtxt'}">${money(x.pnl)}</td><td>${x.exit_reason||''}</td></tr>`).join('')}</tbody></table>`:'No completed demo trades yet.';
+  const htmlSafe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const sourceOf=x=>{const m=String(x.reason||'').match(/CHANNEL:([^·]+)/);return m?m[1].trim():(x.source||'Manual / unknown source');};
+  const sourceUrlOf=x=>{const m=String(x.reason||'').match(/CHANNEL_URL:(https?:\/\/[^·\s]+)/);return m&&/^https:\/\/(www\.)?youtube\.com\//i.test(m[1])?m[1]:'';};
+  const streamOf=x=>{const m=String(x.reason||'').match(/STREAM_ID:([^·]+)/);return m?m[1].trim():'';};
+  const sourceHtml=x=>{const url=sourceUrlOf(x);return `${htmlSafe(sourceOf(x))}${url?` · <a class="link" href="${htmlSafe(url)}" target="_blank" rel="noopener noreferrer">YouTube channel</a>`:''}`;};
+  const historyOf=x=>(x.lifecycle_events||[]).slice(0,8).map(e=>{
+    const v=e.new_values?.result||{};
+    if(e.event_type==='MODIFY_SL'&&Number(v.new_stop_loss)>0)return `SL → ${money(v.new_stop_loss)}`;
+    if(e.event_type==='MODIFY_TARGET'&&Number(v.new_target)>0)return `Target → ${money(v.new_target)}`;
+    if(e.event_type==='PARTIAL_EXIT')return `Partial exit ${Number(v.exited_quantity||0)} · ${money(v.realised_pnl||0)}`;
+    if(e.event_type==='FULL_EXIT')return 'Presenter full exit';
+    return String(e.event_type||'Update').replaceAll('_',' ');
+  }).join(' · ');
+  $('positions').innerHTML=open.length?open.map(x=>{const h=x.lifecycle_events||[],initialSl=h.length?Number(h[h.length-1].old_values?.stop_loss||x.stop_loss):Number(x.stop_loss);const pnl=(Number(x.current_ltp||x.entry)-Number(x.entry))*Number(x.quantity)-Number(x.costs);return `<div class="trade"><div class="trade-top"><b>${htmlSafe(x.underlying)} ${htmlSafe(x.symbol)}</b><span class="pill green">OPEN · PAPER</span></div><p>Source channel: <b>${sourceHtml(x)}</b> ${streamOf(x)?`· Feed ${htmlSafe(streamOf(x))}`:''}</p><p>${htmlSafe(x.broker)} · Opened ${htmlSafe(x.opened_at||'')} · Entry ${money(x.entry)} · LTP ${money(x.current_ltp)} · Initial SL ${money(initialSl)} · Current SL ${money(x.stop_loss)} · Target ${money(x.target)}</p><p>Qty ${Number(x.quantity||0)} / original ${Number(x.original_quantity||x.quantity||0)} · Estimated initial risk ${money(Math.max(0,(Number(x.entry)-initialSl)*Number(x.original_quantity||x.quantity||0)+Number(x.costs||0)))}</p><p>Open P&amp;L ${money(pnl)} · Realised so far ${money(x.realised_pnl||0)}</p>${historyOf(x)?`<p>Management history: ${htmlSafe(historyOf(x))}</p>`:''}<button class="secondary full" onclick="window.closePaper('${htmlSafe(x.id)}',${x.token?'true':'false'})">Close demo position</button></div>`;}).join(''):'No open demo positions.';
+  $('journal').innerHTML=closed.length?`<table><thead><tr><th>Contract</th><th>Source channel / feed</th><th>Entry → Exit</th><th>Qty</th><th>P&amp;L</th><th>Exit / management</th><th>Times</th></tr></thead><tbody>${closed.map(x=>`<tr><td>${htmlSafe(x.symbol)}</td><td>${sourceHtml(x)} ${streamOf(x)?`<div class="hint">Feed ${htmlSafe(streamOf(x))}</div>`:''}</td><td>${money(x.entry)} → ${money(x.exit)}</td><td>${Number(x.original_quantity||x.quantity||0)}</td><td class="${Number(x.pnl)>=0?'goodtxt':'badtxt'}">${money(x.pnl)}</td><td>${htmlSafe(x.exit_reason||'')} ${historyOf(x)?`<div class="hint">${htmlSafe(historyOf(x))}</div>`:''}</td><td>${htmlSafe(x.opened_at||'')} → ${htmlSafe(x.closed_at||'')}</td></tr>`).join('')}</tbody></table>`:'No completed demo trades yet.';
 }
 window.closePaper=async(id,hasToken)=>{
   let manual_exit=null;if(!hasToken){const v=prompt('Enter simulated exit premium:');if(v===null)return;manual_exit=Number(v);if(!(manual_exit>0)){alert('Enter a valid premium.');return;}}
@@ -327,7 +340,7 @@ window.closePaper=async(id,hasToken)=>{
 $('refreshAccount').onclick=refreshAccount;
 $('resetDemo').onclick=async()=>{if(!confirm('Delete the demo journal and reset virtual capital?'))return;try{await api('/api/paper/reset',{method:'POST'});await refreshAccount();setText('orderMessage','Demo account reset.');}catch(e){alert(e.message);}};
 $('killSwitch').onclick=async()=>{try{await api('/api/live/kill',{method:'POST'});liveOrdersEnabled=false;renderBrokerMode();setText('orderMessage','Kill switch on. New live orders are blocked until you press Resume.');}catch(e){alert(e.message);}};
-$('resumeTrading').onclick=async()=>{try{await api('/api/live/resume',{method:'POST'});await refreshStatus();setText('orderMessage','Kill switch cleared. Orders still need LIVE_ORDERS_ENABLED=true.');}catch(e){alert(e.message);}};
+$('resumeTrading').onclick=async()=>{try{await api('/api/live/resume',{method:'POST'});await refreshStatus();setText('orderMessage','Global emergency stop cleared. Automatic execution is available when the selected broker or MT5 terminal is connected.');}catch(e){alert(e.message);}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&listenerWanted&&'wakeLock' in navigator){try{wakeLock=await navigator.wakeLock.request('screen');}catch{}}});
 syncExecutionSettings().finally(()=>{renderBrokerMode();refreshStatus();});refreshAccount();setInterval(refreshAccount,5000);setInterval(()=>{if(selected)pollLtp();},5000);

@@ -1,14 +1,14 @@
 //+------------------------------------------------------------------+
 //| ICMarkets_QuantPilot_Bridge.mq5                                  |
-//| QUANT PILOT - operator-approved IC Markets MT5 DEMO bridge       |
+//| QUANT PILOT - automatic IC Markets MT5 trade lifecycle bridge   |
 //|                                                                  |
-//| Safety: the backend only releases DEMO-approved signals.         |
-//| REAL account execution is blocked both here and server-side.     |
+//| Validated presenter instructions are queued automatically.      |
+//| Account mode must match the requested DEMO/LIVE execution mode. |
 //+------------------------------------------------------------------+
 #property copyright "QUANT PILOT"
 #property version   "1.00"
 #property strict
-#property description "Polls QUANT PILOT for manually approved DEMO signals; market orders include SL and TP in the same request."
+#property description "Automatic IC Markets MT5 entries, presenter lifecycle actions, protective SL/TP and R-based trailing."
 
 #include <Trade/Trade.mqh>
 
@@ -22,7 +22,11 @@ input double InpMaxSpreadPoints = 80.0;   // Set per IC Markets symbol/digits
 input int    InpMaxPositionsForMagic = 1;
 input long   InpMagicNumber = 17122026;
 input int    InpDeviationPoints = 20;
-input bool   InpEnableRealTrading = false; // Backend REAL lock also rejects real-account requests
+input bool   InpAllowRealAccounts = true;   // Dashboard LIVE mode must also match a terminal REAL account
+input double InpTrailStartR = 1.0;          // Move SL to breakeven after 1R
+input double InpTrailAdvanceR = 0.5;         // Trail in 0.5R increments after 2R
+input double InpPartialExitAtR = 1.5;        // Partial exit once at 1.5R
+input double InpPartialExitFraction = 0.5;   // Close half if a valid residual volume remains
 
 CTrade trade;
 bool g_busy = false;
@@ -222,8 +226,12 @@ bool VerifyProtectiveStops(ulong &position_ticket)
             return true;
          }
          // Do not leave an unprotected position after an accepted order.
-         trade.PositionClose(ticket);
-         g_last_status = "Protective SL/TP missing; position close requested";
+         bool closed = trade.PositionClose(ticket);
+         uint close_code = trade.ResultRetcode();
+         if(!closed || (close_code != TRADE_RETCODE_DONE && close_code != TRADE_RETCODE_DONE_PARTIAL))
+            g_last_status = "CRITICAL: protective SL/TP missing and emergency close not confirmed";
+         else
+            g_last_status = "Protective SL/TP missing; emergency close confirmed";
          return false;
       }
       Sleep(150);
@@ -245,7 +253,8 @@ void ReportResult(const string signal_id, const string status, const ulong ticke
       ",\"fill_price\":" + DoubleToString(fill_price, _Digits) +
       ",\"retcode\":" + (string)retcode + ",\"message\":\"" + safe_message +
       "\",\"terminal_login\":\"" + (string)AccountInfoInteger(ACCOUNT_LOGIN) +
-      "\",\"terminal_server\":\"" + AccountInfoString(ACCOUNT_SERVER) + "\"}";
+      "\",\"terminal_server\":\"" + AccountInfoString(ACCOUNT_SERVER) +
+      "\",\"account_mode\":\"" + AccountModeText() + "\"}";
    string reply;
    int code = 0;
    string url = BackendBaseUrl() + "/api/mt5/bridge/result";
@@ -253,30 +262,357 @@ void ReportResult(const string signal_id, const string status, const ulong ticke
       Print("QUANT PILOT: result report failed HTTP=", code, " reply=", reply);
 }
 
+bool ModeMatches(const string requested_mode)
+{
+   string actual = AccountModeText();
+   if(actual == "DEMO") return requested_mode == "DEMO";
+   if(actual == "REAL") return requested_mode == "LIVE" && InpAllowRealAccounts;
+   return false;
+}
+
+string PositionGlobalKey(const string prefix, const ulong ticket)
+{
+   return prefix + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + (string)ticket;
+}
+
+bool ClosePartialPosition(const ulong ticket, const double requested_volume)
+{
+   if(!PositionSelectByTicket(ticket)) return false;
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   ENUM_POSITION_TYPE position_type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+   double current_volume = PositionGetDouble(POSITION_VOLUME);
+   double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+   double minimum = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   if(step <= 0.0 || minimum <= 0.0) return false;
+   double volume = MathFloor((requested_volume + 1e-10) / step) * step;
+   volume = NormalizeDouble(volume, VolumeDigits(step));
+   if(volume < minimum || volume >= current_volume || current_volume - volume < minimum) return false;
+   trade.SetExpertMagicNumber((ulong)InpMagicNumber);
+   trade.SetDeviationInPoints(InpDeviationPoints);
+   trade.SetTypeFillingBySymbol(symbol);
+   trade.SetAsyncMode(false);
+   bool sent = false;
+   if((ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
+   {
+      sent = trade.PositionClosePartial(ticket, volume, (ulong)InpDeviationPoints);
+      uint code = trade.ResultRetcode();
+      return sent && (code == TRADE_RETCODE_DONE || code == TRADE_RETCODE_DONE_PARTIAL);
+   }
+   // Netting accounts reduce the existing position with an opposite DEAL tied to its ticket.
+   MqlTick tick;
+   if(!SymbolInfoTick(symbol, tick)) return false;
+   MqlTradeRequest request = {};
+   MqlTradeResult result = {};
+   request.action = TRADE_ACTION_DEAL;
+   request.position = ticket;
+   request.symbol = symbol;
+   request.volume = volume;
+   request.type = (position_type == POSITION_TYPE_BUY ? ORDER_TYPE_SELL : ORDER_TYPE_BUY);
+   request.price = (request.type == ORDER_TYPE_SELL ? tick.bid : tick.ask);
+   request.deviation = (ulong)InpDeviationPoints;
+   request.magic = (ulong)InpMagicNumber;
+   request.comment = "QP partial exit";
+   long fill_flags = SymbolInfoInteger(symbol, SYMBOL_FILLING_MODE);
+   request.type_filling = ((fill_flags & SYMBOL_FILLING_IOC) != 0 ? ORDER_FILLING_IOC : ORDER_FILLING_FOK);
+   if(!OrderSend(request, result)) return false;
+   return result.retcode == TRADE_RETCODE_DONE || result.retcode == TRADE_RETCODE_DONE_PARTIAL;
+}
+
+void ReportActionResult(const string action_id, const string status, const ulong ticket,
+                        const double volume, const double closed_volume, const double stop_loss, const double target,
+                        const uint retcode, const string message)
+{
+   string safe_message = message;
+   StringReplace(safe_message, "\\", "\\\\");
+   StringReplace(safe_message, "\"", "'");
+   StringReplace(safe_message, "\r", " ");
+   StringReplace(safe_message, "\n", " ");
+   string body = "{\"action_id\":\"" + action_id + "\",\"status\":\"" + status +
+      "\",\"ticket\":" + (string)ticket + ",\"volume\":" + DoubleToString(volume, 8) +
+      ",\"closed_volume\":" + DoubleToString(closed_volume, 8) + ",\"stop_loss\":" + DoubleToString(stop_loss, _Digits) + ",\"target\":" + DoubleToString(target, _Digits) +
+      ",\"retcode\":" + (string)retcode + ",\"message\":\"" + safe_message +
+      "\",\"terminal_login\":\"" + (string)AccountInfoInteger(ACCOUNT_LOGIN) +
+      "\",\"terminal_server\":\"" + AccountInfoString(ACCOUNT_SERVER) +
+      "\",\"account_mode\":\"" + AccountModeText() + "\"}";
+   string reply; int code = 0;
+   if(!HttpRequest("POST", BackendBaseUrl() + "/api/mt5/bridge/action-result", body, reply, code) || code < 200 || code >= 300)
+      Print("QUANT PILOT: action result report failed HTTP=", code, " reply=", reply);
+}
+
+void ProcessAction(const string &fields[])
+{
+   if(ArraySize(fields) != 8) return;
+   string action_id = fields[1];
+   string action = fields[2];
+   string symbol = fields[3];
+   double value = StringToDouble(fields[4]);
+   double quantity = StringToDouble(fields[5]);
+   ulong ticket = (ulong)StringToInteger(fields[6]);
+   string mode = fields[7];
+   string action_done_key = "QP_ACTION_DONE_" + StringSubstr(action_id, 0, 40);
+   string action_qty_key = "QP_ACTION_QTY_" + StringSubstr(action_id, 0, 40);
+   if(GlobalVariableCheck(action_done_key))
+   {
+      double completed_closed = GlobalVariableCheck(action_qty_key) ? GlobalVariableGet(action_qty_key) : 0.0;
+      double left_volume = PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_VOLUME) : 0.0;
+      ReportActionResult(action_id, "EXECUTED", ticket, left_volume, completed_closed,
+         PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_SL) : 0.0,
+         PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_TP) : 0.0,
+         TRADE_RETCODE_DONE, "Previously confirmed action replayed idempotently.");
+      return;
+   }
+   if(!ModeMatches(mode) || AccountModeText() == "CONTEST")
+   {
+      ReportActionResult(action_id, "SKIPPED", ticket, 0, 0, 0, 0, 0, "Requested mode does not match the connected IC Markets account mode.");
+      return;
+   }
+   if(symbol != _Symbol || !PositionSelectByTicket(ticket) ||
+      PositionGetString(POSITION_SYMBOL) != symbol || PositionGetInteger(POSITION_MAGIC) != InpMagicNumber)
+   {
+      ReportActionResult(action_id, "SKIPPED", ticket, 0, 0, 0, 0, 0, "Exact symbol/ticket/magic position was not found on this chart.");
+      return;
+   }
+   ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+   double old_sl = PositionGetDouble(POSITION_SL);
+   double old_tp = PositionGetDouble(POSITION_TP);
+   double current_volume = PositionGetDouble(POSITION_VOLUME);
+   trade.SetExpertMagicNumber((ulong)InpMagicNumber);
+   trade.SetDeviationInPoints(InpDeviationPoints);
+   trade.SetTypeFillingBySymbol(symbol);
+   trade.SetAsyncMode(false);
+   bool sent = false;
+   if(action == "MODIFY_SL")
+   {
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick) || value <= 0.0 ||
+         (type == POSITION_TYPE_BUY && !(value > old_sl && value < tick.bid)) ||
+         (type == POSITION_TYPE_SELL && !(old_sl == 0.0 || (value < old_sl && value > tick.ask))))
+      {
+         ReportActionResult(action_id, "SKIPPED", ticket, current_volume, 0, old_sl, old_tp, 0, "New stop is not a valid tighter stop on the correct side of market.");
+         return;
+      }
+      sent = trade.PositionModify(ticket, value, old_tp);
+   }
+   else if(action == "MODIFY_TARGET")
+   {
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick) || value <= 0.0 ||
+         (type == POSITION_TYPE_BUY && value <= tick.ask) || (type == POSITION_TYPE_SELL && value >= tick.bid))
+      {
+         ReportActionResult(action_id, "SKIPPED", ticket, current_volume, 0, old_sl, old_tp, 0, "New target is on the wrong side of the current market.");
+         return;
+      }
+      sent = trade.PositionModify(ticket, old_sl, value);
+   }
+   else if(action == "PARTIAL_EXIT")
+   {
+      double requested_partial = quantity;
+      // A presenter may say "book partial" without an exact volume. Use the
+      // broker's volume step/minimum checks in ClosePartialPosition.
+      if(requested_partial <= 0.0) requested_partial = current_volume * InpPartialExitFraction;
+      sent = ClosePartialPosition(ticket, requested_partial);
+   }
+   else if(action == "FULL_EXIT")
+      sent = trade.PositionClose(ticket, (ulong)InpDeviationPoints);
+   else
+   {
+      ReportActionResult(action_id, "SKIPPED", ticket, current_volume, 0, old_sl, old_tp, 0, "Unsupported MT5 lifecycle command.");
+      return;
+   }
+   uint code = trade.ResultRetcode();
+   bool accepted = sent && (code == TRADE_RETCODE_DONE || code == TRADE_RETCODE_DONE_PARTIAL);
+   if(!accepted)
+   {
+      ReportActionResult(action_id, "FAILED", ticket, current_volume, 0, old_sl, old_tp, code, trade.ResultRetcodeDescription());
+      return;
+   }
+   double new_sl = old_sl, new_tp = old_tp, remaining = 0.0;
+   bool still_open = PositionSelectByTicket(ticket);
+   if(still_open)
+   {
+      new_sl = PositionGetDouble(POSITION_SL);
+      new_tp = PositionGetDouble(POSITION_TP);
+      remaining = PositionGetDouble(POSITION_VOLUME);
+   }
+   if(action == "FULL_EXIT" && still_open && remaining > 0.0)
+   {
+      ReportActionResult(action_id, "FAILED", ticket, remaining, 0, new_sl, new_tp, code, "Close request was accepted but position remains open; automatic reconciliation will retry only after checking the ticket.");
+      return;
+   }
+   if(action == "MODIFY_SL" && MathAbs(new_sl - value) > _Point * 2)
+   {
+      ReportActionResult(action_id, "FAILED", ticket, remaining, 0, new_sl, new_tp, code, "Broker response did not confirm the requested stop value.");
+      return;
+   }
+   if(action == "MODIFY_TARGET" && MathAbs(new_tp - value) > _Point * 2)
+   {
+      ReportActionResult(action_id, "FAILED", ticket, remaining, 0, new_sl, new_tp, code, "Broker response did not confirm the requested target value.");
+      return;
+   }
+   double closed_volume = (action == "PARTIAL_EXIT" ? MathMax(0.0, current_volume - remaining) : (action == "FULL_EXIT" ? current_volume : 0.0));
+   GlobalVariableSet(action_qty_key, closed_volume);
+   GlobalVariableSet(action_done_key, (double)TimeCurrent());
+   ReportActionResult(action_id, "EXECUTED", ticket, remaining, closed_volume, new_sl, new_tp, code, "IC Markets terminal confirmed the presenter lifecycle action.");
+}
+
+void ManageOpenPositions()
+{
+   if(!IsICMarketsServer()) return;
+   for(int i = PositionsTotal() - 1; i >= 0; --i)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      if(symbol != _Symbol || PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      string position_comment = PositionGetString(POSITION_COMMENT);
+      if(StringFind(position_comment, "QP ") == 0)
+         ReportPositionSnapshot(ticket, StringSubstr(position_comment, 3));
+      ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL);
+      double tp = PositionGetDouble(POSITION_TP);
+      double volume = PositionGetDouble(POSITION_VOLUME);
+      if(sl <= 0.0 || tp <= 0.0 || entry <= 0.0) continue;
+      string risk_key = PositionGlobalKey("QP_RISK_", ticket);
+      if(!GlobalVariableCheck(risk_key)) GlobalVariableSet(risk_key, MathAbs(entry - sl));
+      double initial_risk = GlobalVariableGet(risk_key);
+      if(initial_risk <= 0.0) continue;
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick)) continue;
+      double profit_distance = (type == POSITION_TYPE_BUY ? tick.bid - entry : entry - tick.ask);
+      double r_multiple = profit_distance / initial_risk;
+      // One automatic partial exit at the configured R threshold, only if a valid residual lot remains.
+      string partial_key = PositionGlobalKey("QP_PARTIAL_", ticket);
+      if(r_multiple >= InpPartialExitAtR && !GlobalVariableCheck(partial_key))
+      {
+         double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+         double minimum = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+         double close_volume = MathFloor((volume * InpPartialExitFraction + 1e-10) / step) * step;
+         close_volume = NormalizeDouble(close_volume, VolumeDigits(step));
+         if(close_volume >= minimum && volume - close_volume >= minimum)
+         {
+            if(ClosePartialPosition(ticket, close_volume))
+               GlobalVariableSet(partial_key, (double)TimeCurrent());
+            else
+               g_last_status = "Automatic partial exit was not confirmed · " + symbol;
+         }
+         else GlobalVariableSet(partial_key, (double)TimeCurrent()); // no valid partial size for this broker lot step
+      }
+      // Tighten to breakeven at 1R, then use a 0.5R ratchet and a 1R trailing distance after 2R.
+      if(r_multiple < InpTrailStartR) continue;
+      double desired = entry;
+      if(r_multiple >= 2.0)
+      {
+         if(type == POSITION_TYPE_BUY) desired = MathMax(desired, tick.bid - initial_risk * InpTrailAdvanceR);
+         else desired = MathMin(desired, tick.ask + initial_risk * InpTrailAdvanceR);
+      }
+      desired = NormalizeDouble(desired, _Digits);
+      bool tightens = (type == POSITION_TYPE_BUY ? desired > sl + _Point * 2 && desired < tick.bid : (sl == 0.0 || (desired < sl - _Point * 2 && desired > tick.ask)));
+      if(tightens)
+      {
+         trade.SetExpertMagicNumber((ulong)InpMagicNumber);
+         trade.SetDeviationInPoints(InpDeviationPoints);
+         trade.SetTypeFillingBySymbol(symbol);
+         bool changed = trade.PositionModify(ticket, desired, tp);
+         uint code = trade.ResultRetcode();
+         if(!changed || code != TRADE_RETCODE_DONE)
+            g_last_status = "Auto trailing stop not confirmed · " + symbol + " · " + trade.ResultRetcodeDescription();
+         else
+            g_last_status = "Auto trailing stop updated · " + symbol;
+      }
+   }
+}
+
+
+void ReportPositionSnapshot(const ulong ticket, const string signal_id)
+{
+   if(!PositionSelectByTicket(ticket)) return;
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+   MqlTick tick; if(!SymbolInfoTick(symbol, tick)) return;
+   double current = (type == POSITION_TYPE_BUY ? tick.bid : tick.ask);
+   string direction = (type == POSITION_TYPE_BUY ? "BUY" : "SELL");
+   string body = "{\"ticket\":\"" + (string)ticket + "\",\"signal_id\":\"" + signal_id +
+      "\",\"symbol\":\"" + symbol + "\",\"direction\":\"" + direction +
+      "\",\"volume\":" + DoubleToString(PositionGetDouble(POSITION_VOLUME), 8) +
+      ",\"entry_price\":" + DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN), _Digits) +
+      ",\"stop_loss\":" + DoubleToString(PositionGetDouble(POSITION_SL), _Digits) +
+      ",\"target\":" + DoubleToString(PositionGetDouble(POSITION_TP), _Digits) +
+      ",\"current_price\":" + DoubleToString(current, _Digits) +
+      ",\"floating_pnl\":" + DoubleToString(PositionGetDouble(POSITION_PROFIT), 2) +
+      ",\"account_mode\":\"" + AccountModeText() +
+      "\",\"terminal_login\":\"" + (string)AccountInfoInteger(ACCOUNT_LOGIN) +
+      "\",\"terminal_server\":\"" + AccountInfoString(ACCOUNT_SERVER) +
+      "\",\"account_mode\":\"" + AccountModeText() + "\"}";
+   string reply; int code=0;
+   if(!HttpRequest("POST", BackendBaseUrl()+"/api/mt5/bridge/position", body, reply, code) || code<200 || code>=300)
+      Print("QUANT PILOT: position heartbeat failed HTTP=",code," reply=",reply);
+}
+
+void ReportPositionClose(const ulong ticket, const double exit_price)
+{
+   double remaining=0.0, pnl=0.0, current=exit_price;
+   if(PositionSelectByTicket(ticket))
+   {
+      remaining=PositionGetDouble(POSITION_VOLUME);
+      pnl=PositionGetDouble(POSITION_PROFIT);
+      current=PositionGetDouble(POSITION_PRICE_CURRENT);
+   }
+   string body="{\"ticket\":\""+(string)ticket+"\",\"remaining_volume\":"+DoubleToString(remaining,8)+
+      ",\"exit_price\":"+DoubleToString(exit_price,_Digits)+
+      ",\"current_price\":"+DoubleToString(current,_Digits)+
+      ",\"floating_pnl\":"+DoubleToString(pnl,2)+
+      ",\"account_mode\":\""+AccountModeText()+
+      "\",\"terminal_server\":\""+AccountInfoString(ACCOUNT_SERVER)+"\"}";
+   string reply; int code=0;
+   if(!HttpRequest("POST", BackendBaseUrl()+"/api/mt5/bridge/position-closed", body, reply, code) || code<200 || code>=300)
+      Print("QUANT PILOT: close notification failed HTTP=",code," reply=",reply);
+}
+
+void ReconcileAcceptedEntries()
+{
+   // Recover the receipt after a terminal restart or a failed HTTP callback by reading the broker position comment.
+   for(int i = PositionsTotal() - 1; i >= 0; --i)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
+      if(PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      string comment = PositionGetString(POSITION_COMMENT);
+      if(StringFind(comment, "QP ") != 0) continue;
+      string signal_id = StringSubstr(comment, 3);
+      string key = "QP_REPORTED_" + StringSubstr(signal_id, 0, 40);
+      if(GlobalVariableCheck(key)) continue;
+      double sl = PositionGetDouble(POSITION_SL);
+      double tp = PositionGetDouble(POSITION_TP);
+      if(sl <= 0.0 || tp <= 0.0) continue;
+      ReportResult(signal_id, "EXECUTED", ticket, PositionGetDouble(POSITION_VOLUME),
+                   PositionGetDouble(POSITION_PRICE_OPEN), TRADE_RETCODE_DONE,
+                   "Position recovered from terminal state; protective SL/TP verified.");
+      GlobalVariableSet(key, (double)TimeCurrent());
+   }
+}
+
 void ProcessSignal(const string &fields[])
 {
-   if(ArraySize(fields) != 7) return;
-   string signal_id = fields[0];
+   if(ArraySize(fields) != 8 || fields[0] != "ENTRY") return;
+   string signal_id = fields[1];
    string global_key = "QP_DONE_" + StringSubstr(signal_id, 0, 40);
    if(GlobalVariableCheck(global_key))
    {
       ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "This signal ID was already processed by this terminal; duplicate blocked.");
       return;
    }
-   string symbol = fields[1];
-   string direction = fields[2];
-   double entry = StringToDouble(fields[3]);
-   double stop = StringToDouble(fields[4]);
-   double target = StringToDouble(fields[5]);
-   string mode = fields[6];
-
-   if(mode != "DEMO" || AccountModeText() != "DEMO")
+   string symbol = fields[2];
+   string direction = fields[3];
+   double entry = StringToDouble(fields[4]);
+   double stop = StringToDouble(fields[5]);
+   double target = StringToDouble(fields[6]);
+   string mode = fields[7];
+   if(!ModeMatches(mode))
    {
-      ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "This release accepts DEMO signals on an IC Markets DEMO terminal only.");
+      ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "Dashboard mode does not match the attached IC Markets account mode.");
       return;
    }
-   if(InpEnableRealTrading)
-      Print("QUANT PILOT: InpEnableRealTrading is ignored; backend REAL execution is locked.");
    if(symbol != _Symbol)
    {
       ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "Signal symbol must exactly match this chart symbol; no suffix guessing is allowed.");
@@ -284,7 +620,7 @@ void ProcessSignal(const string &fields[])
    }
    if(DailyLossLimitReached())
    {
-      ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "Daily equity loss limit reached; new entries paused.");
+      ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "Daily equity loss limit reached; new trades are paused.");
       return;
    }
    if(IsDuplicatePosition())
@@ -300,7 +636,6 @@ void ProcessSignal(const string &fields[])
       ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, "Invalid entry/SL/TP geometry.");
       return;
    }
-
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick) || tick.ask <= 0.0 || tick.bid <= 0.0)
    {
@@ -326,48 +661,39 @@ void ProcessSignal(const string &fields[])
       ReportResult(signal_id, "SKIPPED", 0, 0.0, 0.0, 0, g_last_status);
       return;
    }
-
-   // Mark before the order call: a terminal restart cannot re-submit a claimed
-   // signal after the server claim lease expires.
-   GlobalVariableSet(global_key, (double)TimeCurrent());
+   GlobalVariableSet(global_key, (double)TimeCurrent()); // consume ID before network/trade submission
    trade.SetExpertMagicNumber((ulong)InpMagicNumber);
    trade.SetDeviationInPoints(InpDeviationPoints);
    trade.SetTypeFillingBySymbol(_Symbol);
    trade.SetAsyncMode(false);
-   bool sent = false;
-   if(direction == "BUY") sent = trade.Buy(volume, _Symbol, 0.0, stop, target, "QP " + signal_id);
-   else sent = trade.Sell(volume, _Symbol, 0.0, stop, target, "QP " + signal_id);
-
+   bool sent = (direction == "BUY" ? trade.Buy(volume, _Symbol, 0.0, stop, target, "QP " + signal_id)
+                                    : trade.Sell(volume, _Symbol, 0.0, stop, target, "QP " + signal_id));
    uint retcode = trade.ResultRetcode();
-   if(sent && retcode == TRADE_RETCODE_PLACED)
-   {
-      // An accepted/pending request is not proof of a fill. Record it without
-      // claiming execution; this signal ID stays consumed on this terminal.
-      ReportResult(signal_id, "PLACED", trade.ResultOrder(), volume, 0.0, retcode,
-                   "Broker accepted the request but the market fill is not yet confirmed; verify order and protective exits in MT5.");
-      g_last_status = "Order placed · fill not confirmed · " + signal_id;
-      return;
-   }
-   bool accepted = sent && (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_DONE_PARTIAL);
-   if(!accepted)
+   if(!sent || (retcode != TRADE_RETCODE_DONE && retcode != TRADE_RETCODE_DONE_PARTIAL && retcode != TRADE_RETCODE_PLACED))
    {
       ReportResult(signal_id, "FAILED", 0, volume, 0.0, retcode, trade.ResultRetcodeDescription());
       return;
    }
-
+   if(retcode == TRADE_RETCODE_PLACED)
+   {
+      ReportResult(signal_id, "PLACED", trade.ResultOrder(), volume, 0.0, retcode, "Broker accepted order; position fill will be reconciled from the terminal.");
+      g_last_status = "Order accepted · awaiting fill confirmation · " + signal_id;
+      return;
+   }
    ulong position_ticket = 0;
    if(!VerifyProtectiveStops(position_ticket))
    {
       ReportResult(signal_id, "FAILED", 0, volume, trade.ResultPrice(), retcode,
-                   "Order accepted but a verified position with both protective SL and TP was not found; close requested if position existed.");
+                   "Entry was accepted but no verified protected position was found; emergency close was attempted.");
       return;
    }
    double fill_price = PositionGetDouble(POSITION_PRICE_OPEN);
-   ReportResult(signal_id, "EXECUTED", position_ticket, PositionGetDouble(POSITION_VOLUME), fill_price,
-                retcode, "IC Markets DEMO position opened and protective SL/TP verified.");
-   g_last_status = "DEMO trade opened · " + signal_id;
-   Print("QUANT PILOT: ", g_last_status, " | ", symbol, " ", direction, " volume=", volume,
-         " entry=", DoubleToString(fill_price, _Digits), " SL=", stop, " TP=", target);
+   double filled_volume = PositionGetDouble(POSITION_VOLUME);
+   GlobalVariableSet(PositionGlobalKey("QP_RISK_", position_ticket), MathAbs(fill_price - stop));
+   ReportResult(signal_id, "EXECUTED", position_ticket, filled_volume, fill_price, retcode,
+                "IC Markets position opened automatically and broker-confirmed protective SL/TP is present.");
+   GlobalVariableSet("QP_REPORTED_" + StringSubstr(signal_id, 0, 40), (double)TimeCurrent());
+   g_last_status = "Automatic position opened · " + mode + " · " + symbol;
 }
 
 void PollBackend()
@@ -380,9 +706,16 @@ void PollBackend()
       g_busy = false;
       return;
    }
-   if(AccountModeText() != "DEMO")
+   string actual_mode = AccountModeText();
+   if(actual_mode != "DEMO" && actual_mode != "REAL")
    {
-      g_last_status = "Only an IC Markets DEMO account is accepted";
+      g_last_status = "Unsupported MT5 account mode";
+      g_busy = false;
+      return;
+   }
+   if(actual_mode == "REAL" && !InpAllowRealAccounts)
+   {
+      g_last_status = "Enable InpAllowRealAccounts and select LIVE in dashboard to use the Real account";
       g_busy = false;
       return;
    }
@@ -393,16 +726,15 @@ void PollBackend()
       return;
    }
    string url = BackendBaseUrl() + "/api/mt5/bridge/next.txt?symbol=" + UrlEncode(_Symbol) +
-      "&account_mode=" + UrlEncode(AccountModeText()) +
+      "&account_mode=" + UrlEncode(actual_mode) +
       "&terminal_login=" + UrlEncode((string)AccountInfoInteger(ACCOUNT_LOGIN)) +
       "&terminal_server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER));
-   string response;
-   int code = 0;
+   string response; int code = 0;
    if(!HttpRequest("GET", url, "", response, code)) { g_busy = false; return; }
    response = Trim(response);
    if(code == 423 || StringFind(response, "LOCKED|") == 0)
    {
-      g_last_status = "REAL account blocked by server safety lock";
+      g_last_status = "Bridge rejected account mode/server";
       g_busy = false;
       return;
    }
@@ -414,15 +746,16 @@ void PollBackend()
    }
    if(response == "EMPTY" || response == "")
    {
-      g_last_status = "Connected · waiting for approved DEMO signal";
+      g_last_status = "Connected · auto execution waiting for validated presenter command";
       g_busy = false;
       return;
    }
    string fields[];
    ushort separator = StringGetCharacter("|", 0);
    int count = StringSplit(response, separator, fields);
-   if(count == 7) ProcessSignal(fields);
-   else g_last_status = "Invalid signal payload received";
+   if(count > 0 && fields[0] == "ENTRY") ProcessSignal(fields);
+   else if(count > 0 && fields[0] == "ACTION") ProcessAction(fields);
+   else g_last_status = "Invalid automatic instruction payload";
    g_busy = false;
 }
 
@@ -433,12 +766,14 @@ int OnInit()
       InpPollSeconds < 1 || InpPollSeconds > 30 || InpRiskPercent <= 0.0 || InpRiskPercent > 1.0 ||
       InpMaxDailyLossPercent < 0.0 || InpMaxDailyLossPercent > 10.0 ||
       InpMaxEntryDeviationPct < 0.0 || InpMaxEntryDeviationPct > 5.0 ||
-      InpMaxSpreadPoints < 0.0 || InpMaxPositionsForMagic < 1 || InpMaxPositionsForMagic > 10)
+      InpMaxSpreadPoints < 0.0 || InpMaxPositionsForMagic < 1 || InpMaxPositionsForMagic > 10 ||
+      InpTrailStartR <= 0.0 || InpTrailAdvanceR <= 0.0 || InpPartialExitAtR <= 0.0 ||
+      InpPartialExitFraction <= 0.0 || InpPartialExitFraction >= 1.0)
       return INIT_PARAMETERS_INCORRECT;
    trade.SetExpertMagicNumber((ulong)InpMagicNumber);
    EventSetTimer(InpPollSeconds);
-   Comment("QUANT PILOT IC Markets MT5 bridge\nMode: DEMO only\n", g_last_status);
-   Print("QUANT PILOT bridge loaded. Attach to the exact IC Markets symbol chart. REAL trading is locked.");
+   Comment("QUANT PILOT IC Markets MT5 bridge\nAccount: ", AccountModeText(), "\n", g_last_status);
+   Print("QUANT PILOT automatic bridge loaded. Attach to the exact IC Markets symbol chart; dashboard mode must match terminal account.");
    return INIT_SUCCEEDED;
 }
 
@@ -450,11 +785,27 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   ManageOpenPositions();
+   ReconcileAcceptedEntries();
    PollBackend();
    Comment("QUANT PILOT IC Markets MT5 bridge\nAccount: ", AccountModeText(),
            "\nSymbol: ", _Symbol, "\n", g_last_status,
            "\nDaily loss limit: ", DoubleToString(InpMaxDailyLossPercent, 2), "%",
-           "\nReal execution: HARD LOCKED");
+           "\nAutomatic trailing + partial/full exit: ON");
+}
+
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+{
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.deal == 0) return;
+   if(!HistoryDealSelect(trans.deal)) return;
+   long magic = (long)HistoryDealGetInteger(trans.deal, DEAL_MAGIC);
+   if(magic != InpMagicNumber) return;
+   ENUM_DEAL_ENTRY entry_type = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(trans.deal, DEAL_ENTRY);
+   if(entry_type != DEAL_ENTRY_OUT && entry_type != DEAL_ENTRY_OUT_BY && entry_type != DEAL_ENTRY_INOUT) return;
+   ulong ticket = trans.position;
+   if(ticket == 0) return;
+   double exit_price = HistoryDealGetDouble(trans.deal, DEAL_PRICE);
+   ReportPositionClose(ticket, exit_price);
 }
 
 void OnTick()

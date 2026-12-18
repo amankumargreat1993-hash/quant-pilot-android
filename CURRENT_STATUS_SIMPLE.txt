@@ -1,15 +1,14 @@
-QUANT PILOT V5.7.0 — CURRENT STATUS
+QUANT PILOT — CURRENT RELEASE SUMMARY
+====================================
+Windows 10 x64, low-resource local AI profile.
 
-The source candidate has 93 passing automated tests and passed Python compilation, dashboard JavaScript syntax validation and scripts/validate_source.sh.
+- Up to 50 saved YouTube channel definitions; one active full AI feed at a time.
+- Built-in four YouTube discovery queries and custom query; discovery every 15 minutes, live-state check every 60 seconds.
+- One Start/Stop control per detected feed.
+- Video-first, multi-frame, layout-aware chart/table/Excel review; independent Hindi/English/Hinglish audio corroboration.
+- Automatic DEMO/LIVE routing for Zerodha, Angel One and IC Markets MT5 after global dashboard mode and account match. No per-trade approval queue.
+- Trade journal includes source channel/session, order/ticket state, confirmed fills, initial/updated SL/TP, trailing, partial/full exits, recovery state and P&L.
 
-The phone runs Termux and opens the dashboard in Chrome. It controls direct YouTube livestream workers; yt-dlp + FFmpeg ingest audio/video directly. The phone does not need to capture its screen or play the YouTube stream.
+Windows target: i3-7100 / 8 GB / Windows build 14393. Qwen3-VL 2B Q4 + Whisper base int8, CPU. Performance depends on the actual PC and stream. 24/7 requires no sleep/hibernate, online network and active user sign-in.
 
-50 channel entries can be saved. Active worker concurrency is hard-capped at 8, default 4. Start with one stream and measure device temperature, memory, battery, network, Gemini session quotas and costs before raising the limit.
-
-NIFTY/BANKNIFTY Demo trading requires a validated explicit current presenter instruction. The general AI review alone cannot authorize an entry. Presenter lifecycle includes stop tightening, target changes, partial whole-lot exits, full exits and exact pending instruction cancellation.
-
-IC Markets MT5 runs on Windows desktop. MT5 queue entries require a separate validated exact-symbol presenter instruction and manual Demo approval. PLACED is not a fill. EA compile and actual terminal forward tests are still required.
-
-REAL MONEY EXECUTION IS HARD-LOCKED. Stay in Demo at least one month. Do not bypass the lock.
-
-See README.md, HOW_TO_START.txt, IMPLEMENTATION_STATUS.md and VALIDATION_REPORT.md.
+Installer runs Python compile and unit tests. Build-environment test results do not replace installation on the target Windows PC, MetaEditor compilation or tests against actual broker terminals. No prebuilt APK is included; Android source and workflow are included.

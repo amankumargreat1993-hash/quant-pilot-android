@@ -1,21 +1,9 @@
-QUANT PILOT V5.7.0 — UPDATE SAFELY IN TERMUX
+HISTORICAL / NOT FOR THIS WINDOWS RELEASE
+========================================
+Do not use this guide for the Windows local-AI release. Use README_WINDOWS_SETUP.txt and HOW_TO_START.txt. This is retained only for earlier Android/Termux installations.
 
-IMPORTANT: Do not overwrite your user data. Before changing source, back up:
-- backend/.env (credentials)
-- backend/quant_pilot_demo.sqlite3 (trades and presenter instruction ledger)
-- backend/.multi_stream_channels.json (saved channels)
-- backend/.multi_stream_settings.json (active worker limit)
-- backend/.multi_stream_secret and backend/.mt5_bridge_secret (local API tokens)
+LEGACY ANDROID / TERMUX NOTES
+=============================
+The primary current release architecture is Windows local AI + Windows broker/MT5 execution, with Android used as a remote monitor. The older Termux backend and native Android screen-capture workflows are legacy and are not the primary 24/7 execution host for this release.
 
-Recommended update:
-1. Extract the release ZIP to a new directory such as ~/quant-pilot-v5.7.0-review.
-2. Compare its source and docs. Copy your .env and runtime data into the new project only after backup.
-3. Keep the existing project directory until the new source passes:
-   bash scripts/validate_source.sh
-   python -m unittest discover -s tests -v
-4. Install/update Python dependencies using backend/requirements.txt and yt-dlp[default] + yt-dlp-ejs.
-5. Start the backend and verify /api/health reports version 5.7.0, default_mode DEMO, screen_capture disabled-direct-stream-ingest-only and phone_role remote_dashboard_controller.
-6. Open the dashboard; test with one publicly accessible stream and confirm independent transcript/frame/status updates.
-7. Keep all real-money order routes disabled. Stay in Demo for at least one month.
-
-Do not delete, overwrite, upload or commit the SQLite database, credentials, secrets, logs or runtime configuration. The included old Android screen-capture companion is legacy only; it is not part of the direct YouTube ingest workflow.
+Do not overlay this Windows release onto an older Termux backend. If you still use the older Termux project, keep its database and .env separate and consult its matching historical release instructions. The current automatic LIVE broker and MT5 workflow is described in README.md, BROKER_REQUIREMENTS.md and WINDOWS_MT5_SETUP.md.

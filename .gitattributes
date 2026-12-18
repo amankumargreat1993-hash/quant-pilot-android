@@ -1,0 +1,2 @@
+# Keep Python sources in LF on Windows too, avoiding noisy autocrlf warnings.
+*.py text eol=lf

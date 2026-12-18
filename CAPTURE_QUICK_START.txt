@@ -9,4 +9,4 @@ Use the current direct-ingest workflow instead:
 4. QUANT PILOT uses yt-dlp + FFmpeg in Termux to ingest publicly accessible YouTube audio/video.
 5. Use the dashboard to stop one stream or all streams.
 
-The old native app source remains only for compatibility with earlier installations and is not a dependency of V5.7.0.
+For the current Windows local-AI release, the Android app is a remote monitor and does not capture the Windows PC screen. The native Android source remains for the legacy Termux capture workflow; see README_ANDROID.md for the monitor build workflow.

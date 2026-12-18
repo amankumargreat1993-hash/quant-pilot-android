@@ -9,23 +9,49 @@
 <body>
 <div class="wrap">
   <header class="top">
-    <div><div class="eyebrow">50 SAVED CHANNELS · UP TO 8 ISOLATED ACTIVE SESSIONS</div><h1>QUANT PILOT</h1><div class="muted">NIFTY · BANKNIFTY · XAUUSD · BTCUSD · stream + broker workspace</div></div>
+    <div><div class="eyebrow">50 SAVED CHANNELS · 1 ACTIVE LOCAL-AI FEED MAXIMUM</div><h1>QUANT PILOT</h1><div class="muted">NIFTY · BANKNIFTY · XAUUSD · BTCUSD · stream + broker workspace</div></div>
     <div class="pill green" id="serverState">Connecting…</div>
   </header>
 
   <section class="card multi-stream-card" id="multiStreamWorkspace">
     <div class="section-head"><div><h2>Multi-channel live monitor</h2><div class="hint">Up to 50 saved channels · separate audio, video, AI and session state</div></div><span class="pill" id="multiStreamCount">0 / 50</span></div>
+    <div class="auto-execution-panel">
+      <div class="section-head"><div><h3>Automatic execution</h3><div class="hint">One Start/Stop control per detected livestream. Validated presenter instructions are executed automatically in the selected account mode.</div></div><span class="pill" id="autoExecutionState">Loading…</span></div>
+      <div class="grid2 compact-grid">
+        <div><label for="autoExecutionMode">Account mode</label><select id="autoExecutionMode"><option value="DEMO">DEMO · paper / broker demo</option><option value="LIVE">REAL · live broker account</option></select></div>
+        <div><label for="autoExecutionBroker">NSE options broker</label><select id="autoExecutionBroker"><option value="ZERODHA">Zerodha Kite</option><option value="ANGELONE">Angel One SmartAPI</option></select></div>
+      </div>
+      <div class="hint" id="autoExecutionNote">The MT5 terminal independently verifies its IC Markets account mode. A mode mismatch prevents execution.</div>
+      <div class="rowline"><button id="autoKillSwitch" class="danger">Emergency stop new trades</button><button id="autoResumeSwitch" class="secondary">Resume new trades</button></div>
+    </div>
+    <div class="multi-live-search">
+      <div class="section-head"><div><h3>Find current YouTube livestreams</h3><div class="hint">Live-only search · choose a preset or enter your own query</div></div></div>
+      <div class="grid2 compact-grid">
+        <div><label for="youtubeLivePreset">Search preset</label><select id="youtubeLivePreset">
+          <option value="NIFTY BANKNIFTY OPTION BUYING LIVE">NIFTY BANKNIFTY OPTION BUYING LIVE</option>
+          <option value="NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE">NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE</option>
+          <option value="GOLD BTCUSD TRADING LIVE">GOLD BTCUSD TRADING LIVE</option>
+          <option value="FOREX GOLD BTCUSD TRADING LIVE">FOREX GOLD BTCUSD TRADING LIVE</option>
+          <option value="__custom__">Custom query…</option>
+        </select></div>
+        <div><label for="youtubeLiveQuery">YouTube search query</label><input id="youtubeLiveQuery" maxlength="160" value="NIFTY BANKNIFTY OPTION BUYING LIVE" placeholder="Type any YouTube live search"></div>
+      </div>
+      <button id="youtubeLiveSearch" class="secondary full" type="button">Search current LIVE videos</button>
+      <div id="youtubeLiveResults" class="multi-stream-list" aria-live="polite"><div class="hint">Search to discover currently active public broadcasts. Old videos are not returned as live.</div></div>
+      <div class="section-head"><h3>Automatic discovery · every 15 minutes</h3></div>
+      <div id="youtubeAutoDiscoveryState" class="multi-stream-list" aria-live="polite"><div class="hint">The backend scheduler runs independently of this dashboard.</div></div>
+    </div>
     <div class="grid2 compact-grid">
       <div><label for="multiMarket">Channel category</label><select id="multiMarket"><option value="NSE_OPTIONS">NIFTY / BANKNIFTY options</option><option value="MT5">MetaTrader 5 · IC Markets</option></select></div>
       <div><label for="multiChannel">Select channel</label><select id="multiChannel"><option value="">Loading channel list…</option></select></div>
       <div class="multi-full"><label for="multiUrl">YouTube channel / live URL</label><input id="multiUrl" inputmode="url" placeholder="https://www.youtube.com/@channel/live"></div>
       <div id="multiUnderlyingWrap"><label for="multiUnderlying">NSE underlying</label><select id="multiUnderlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
       <div id="multiMt5SymbolWrap" class="hidden"><label for="multiMt5Symbol">IC Markets MT5 symbol (exact Market Watch name)</label><input id="multiMt5Symbol" value="XAUUSD" placeholder="e.g. XAUUSD"></div>
-      <div><label for="multiActiveLimit">Maximum simultaneous streams (1–8)</label><input id="multiActiveLimit" type="number" min="1" max="8" value="4"></div>
+      <div><label for="multiActiveLimit">Maximum simultaneous streams (1 on this PC)</label><input id="multiActiveLimit" type="number" min="1" max="1" value="1"></div>
     </div>
     <div class="rowline multi-actions"><button id="multiStart" class="primary">Start selected channel</button><button id="multiStop" class="secondary">Stop selected</button><button id="multiStopAll" class="danger">Stop all</button></div>
     <p class="hint" id="multiMessage">Select a channel and start it. Channels with a verified live URL are prefilled; add the exact current livestream URL when needed.</p>
-    <div class="notice multi-notice"><b>Performance note:</b> You can save up to 50 channel entries, but only 8 workers may run at once. The default simultaneous limit is 4. Each active stream uses YouTube resolution, FFmpeg, network bandwidth and a separate Gemini Live session. Raise the limit gradually after measuring the phone and API usage.</div>
+    <div class="notice multi-notice"><b>Performance note:</b> You can save up to 50 channel definitions. On the Intel Core i3-7100 / 8 GB PC, one active feed is the hard global maximum across NSE_OPTIONS and MT5. Vision and speech use separate bounded low-thread inference lanes; stale work is dropped rather than queued.</div>
     <details class="multi-add"><summary>Add / edit a channel (you can add more tomorrow)</summary>
       <label for="newChannelName">Channel name</label><input id="newChannelName" maxlength="100" placeholder="YouTube channel name">
       <label for="newChannelCategories">Market category</label><select id="newChannelCategories"><option value="NSE_OPTIONS">NIFTY / BANKNIFTY options only</option><option value="MT5">MT5 only</option><option value="BOTH">Both markets (same URL in both dropdowns)</option></select>
@@ -35,9 +61,9 @@
     </details>
     <div class="section-head multi-list-head"><h3>Channel status board</h3><span class="pill" id="multiActiveCount">0 active</span></div>
     <div id="multiStreamList" class="multi-stream-list"><div class="hint">Loading saved channels and stream state…</div></div>
-    <div class="section-head multi-list-head"><h3>IC Markets MT5 signal approval queue</h3><span class="pill" id="mt5BridgeState">Bridge not connected</span></div>
-    <div class="hint" id="mt5BridgeNote">MT5 Expert Advisors must run in a desktop MT5 terminal or Windows VPS. Your Android MT5 app can monitor the account but cannot host the EA.</div>
-    <div id="mt5SignalQueue" class="mt5-queue"><div class="hint">No validated presenter instructions queued.</div></div>
+    <div class="section-head multi-list-head"><h3>IC Markets MT5 terminal</h3><span class="pill" id="mt5BridgeState">Bridge not connected</span></div>
+    <div class="hint" id="mt5BridgeNote">The IC Markets EA runs in the desktop MT5 terminal and automatically receives validated entries and lifecycle actions for the selected mode.</div>
+    <div id="mt5SignalQueue" class="mt5-queue"><div class="hint">No MT5 terminal activity yet.</div></div>
   </section>
 
   <section class="card control-card hidden" aria-hidden="true">
@@ -45,7 +71,7 @@
     <label for="ytUrl">Paste today's YouTube livestream link</label>
     <input id="ytUrl" inputmode="url" autocomplete="url" placeholder="https://www.youtube.com/live/VIDEO_ID">
     <div class="grid2 compact-grid">
-      <div><label for="executionMode">Execution mode</label><select id="executionMode"><option value="DEMO">DEMO · paper trading only</option></select></div>
+      <div><label for="executionMode">Execution mode</label><select id="executionMode"><option value="DEMO">DEMO · automatic</option><option value="LIVE">REAL · automatic</option></select></div>
       <div><label for="brokerSelect">Broker</label><select id="brokerSelect"><option value="ZERODHA">Zerodha</option><option value="ANGELONE">Angel One</option></select></div>
       <div><label for="underlying">Market</label><select id="underlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
     </div>
@@ -74,12 +100,12 @@
     <div class="section-head"><h2>Latest AI decision</h2><span id="decisionBadge" class="pill">WAITING</span></div>
     <div id="monitorResult" class="decision-empty">No signal assessed yet. The engine should return WAIT or NO_TRADE whenever information is missing, contradictory or stale.</div>
     <div id="aiPanel" class="parsed hidden" aria-live="polite"></div>
-    <div id="aiStatus" class="hint">Checking Gemini Live configuration…</div>
+    <div id="aiStatus" class="hint">Checking local Qwen3-VL + Faster-Whisper configuration…</div>
   </section>
 
   <section class="card">
     <div class="section-head"><h2>What the presenter said</h2><span class="pill">Direct YouTube audio</span></div>
-    <pre id="liveTranscript" class="transcript-box">Transcript will appear after the Termux stream worker receives audio.</pre>
+    <pre id="liveTranscript" class="transcript-box">Transcript will appear after the Windows/desktop stream worker receives audio.</pre>
   </section>
 
   <section class="card">
@@ -96,8 +122,8 @@
 
   <section class="card" id="brokerWorkspace">
     <div class="section-head"><h2>Broker connection</h2><span class="pill" id="brokerState">Not connected</span></div>
-    <p class="hint" id="modeHelp">Demo uses virtual money. Connect either broker to use its live option contracts and quotes.</p>
-    <div class="notice" id="liveNotice"><b>REAL ACCOUNT:</b> read-only in this release. Live order placement is hard-locked until entry-fill confirmation, protective-exit management, static-IP whitelisting and broker compliance checks are complete. Do not enable live-order environment flags.</div>
+    <p class="hint" id="modeHelp">Connect Zerodha or Angel One to enable automatic NSE order routing. Select DEMO or REAL in the Automatic execution panel.</p>
+    <div class="notice" id="liveNotice">Automatic execution uses the selected broker and mode. Confirm your broker API setup, approved static IP where required, and exact live/demo account before starting a stream.</div>
     <div id="zerodhaPanel"><p class="hint">Zerodha: set KITE_API_KEY and KITE_API_SECRET in backend/.env, then tap Connect. Your API secret stays in Termux, not in this app.</p><button id="kiteLogin" class="primary full">Connect Zerodha</button></div>
     <div id="angelPanel" class="hidden">
       <p class="hint">Angel One SmartAPI: enter credentials only on your phone. They are sent to the local Termux backend.</p>
@@ -111,7 +137,7 @@
     <p class="hint">Never share API secrets, PIN, TOTP seed or access tokens in chat. Zerodha and Angel One require their own developer/API setup.</p>
   </section>
 
-  <section class="card" id="contractWorkspace">
+  <section class="card hidden" id="contractWorkspace" aria-hidden="true">
     <h2>Option contract and quote</h2>
     <p class="hint">Choose NIFTY or BANKNIFTY, then load the broker's current contracts. You must be connected to get live quotes.</p>
     <button id="loadOptions" class="primary full">1 · Load option contracts</button>
@@ -121,9 +147,9 @@
     <pre id="quoteBox" class="transcript-box">No option contract selected yet.</pre>
   </section>
 
-  <section class="card" id="tradeWorkspace">
+  <section class="card hidden" id="tradeWorkspace" aria-hidden="true">
     <h2>Trade workspace</h2>
-    <p class="hint">DEMO: simulated long CE/PE only. REAL ACCOUNT is read-only in this release. Demo mode can open simulated positions automatically from validated direct-stream calls when a broker quote is available. Real order placement remains locked.</p>
+    <p class="hint">Legacy manual order-entry controls are hidden. Start a validated livestream to enable automatic entry, protective SL, trailing, partial exit and full-exit management in the selected Demo or Real account mode.</p>
     <div class="grid2 compact-grid">
       <div><label for="manualSymbol">Manual contract (optional demo)</label><input id="manualSymbol" placeholder="e.g. NIFTY DEMO 24000 CE"></div>
       <div><label for="manualExpiry">Expiry</label><input id="manualExpiry" placeholder="YYYY-MM-DD or DEMO"></div>
@@ -143,10 +169,21 @@
       <div id="liveLockState" class="notice">Checking whether live orders are armed…</div>
       <label class="hint"><input id="protectiveConfirm" type="checkbox"> I confirm a protective stop-loss must be sent with this buy.</label>
       <label class="hint"><input id="mirrorBoth" type="checkbox"> Also send the same signal to the other broker.</label>
-      <button id="openLive" class="secondary full" disabled>REAL API ORDERS LOCKED</button>
+      <button id="openLive" class="secondary full" disabled>LIVE AUTO EXECUTION STATUS</button>
       <div class="rowline"><button id="killSwitch" class="danger" type="button">Kill switch</button><button id="resumeTrading" class="secondary" type="button">Resume orders</button></div>
     </div>
     <p id="orderMessage" class="hint" aria-live="polite">No trade action taken.</p>
+  </section>
+
+  <section class="card" id="automaticTradeJournal">
+    <div class="section-head"><h2>Automatic trade journal · all brokers</h2><div class="rowline"><span class="pill" id="autoTradeCount">0 trades</span><button id="executionSoundButton" class="tiny secondary" type="button" aria-pressed="true">Fill sounds: ON</button></div></div>
+    <p id="executionSoundStatus" class="hint" aria-live="polite">Separate DEMO and REAL fill sounds. Browser audio unlocks on your first dashboard interaction.</p>
+    <div class="stats grid3">
+      <div class="stat"><span>Open positions</span><strong id="autoOpenCount">0</strong></div>
+      <div class="stat"><span>Closed / completed</span><strong id="autoClosedCount">0</strong></div>
+      <div class="stat"><span>Unresolved / recovery</span><strong id="autoRecoveryCount">0</strong></div>
+    </div>
+    <div id="autoTradeJournal" class="table-scroll"><div class="hint">Trades from Zerodha, Angel One and IC Markets MT5 appear here with their originating livestream and lifecycle actions.</div></div>
   </section>
 
   <section class="card" id="demoAccountWorkspace">
@@ -172,11 +209,13 @@
     <textarea id="transcript"></textarea><textarea id="screenOcr"></textarea>
     <button id="parseSignal"></button><button id="analyzeNow"></button><button id="clearTranscript"></button><div id="parsed"></div>
   </div>
-  <footer>QUANT PILOT V5.7.0 · Up to 50 saved YouTube channels; default 4 simultaneous Termux workers (device, network and Gemini limits apply). The phone is a remote dashboard/controller; YouTube audio/video is ingested directly by yt-dlp + FFmpeg in Termux. DEMO paper trading only. Real-money execution is unavailable and hard-locked. Confidence is transcription/extraction confidence, not a promise of profit.</footer>
+  <footer>QUANT PILOT Windows local-AI release · Up to 1 simultaneous full AI feed on the i3/8 GB profile. YouTube video is the primary evidence; presenter audio and visible trade logs are cross-checks. DEMO and REAL execution are routed by the selected account mode and connected broker/terminal. Confidence is extraction confidence, not a promise of profit.</footer>
 </div>
 <script src="/static/app.js?v=570"></script>
 <script src="/static/live-monitor.js?v=570"></script>
 <script src="/static/capture-preview.js?v=570"></script>
 <script src="/static/stream-results.js?v=570"></script>
-<script src="/static/multi-streams.js?v=570"></script>
+<script src="/static/multi-streams.js?v=600"></script>
+<script src="/static/auto-execution.js?v=601"></script>
+<script src="/static/execution-sounds.js?v=602"></script>
 </body></html>

@@ -1,8 +1,7 @@
 """Bounded multi-livestream manager with isolated per-channel state.
 
-Supports 50 saved YouTube channels and up to 8 concurrent worker sessions.
-The default active limit is 4; the hard cap protects Android/Termux resources,
-network bandwidth and provider rate limits.
+Supports 50 saved YouTube channels and one active worker session maximum on the low-resource Windows profile.
+The default and maximum active limit are both 1; this cap protects CPU and RAM.
 """
 from __future__ import annotations
 
@@ -22,6 +21,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from youtube_channels import search_live_streams
 
 ROOT = Path(__file__).resolve().parent
 STATIC_CATALOG = ROOT / "static" / "stream-catalog.json"
@@ -29,7 +29,7 @@ RUNTIME_CATALOG = ROOT / ".multi_stream_channels.json"
 RUNTIME_SETTINGS = ROOT / ".multi_stream_settings.json"
 TOKEN_FILE = ROOT / ".multi_stream_secret"
 MAX_CHANNELS = 50
-MAX_ACTIVE_STREAMS = 8
+MAX_ACTIVE_STREAMS = 1
 ALLOWED_CATEGORIES = {"NSE_OPTIONS", "MT5"}
 YOUTUBE_HOSTS = {
     "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
@@ -92,10 +92,21 @@ def is_youtube_url(value: str) -> bool:
 
 
 def validate_youtube_url(value: str) -> str:
-    clean = str(value or "").strip()
-    if len(clean) > 500 or not is_youtube_url(clean):
-        raise ValueError("Enter a full public YouTube channel/live/video URL, not a YouTube search-results page.")
-    return clean
+    clean = str(value or "").strip().strip("'\"")
+    if len(clean) > 500 or not clean:
+        raise ValueError("Enter a YouTube channel URL, @handle, channel name or livestream URL.")
+    if re.match(r"(?i)^(?:www[.])?youtube[.]com/", clean):
+        clean = "https://" + clean
+    if is_youtube_url(clean):
+        return clean
+    if re.fullmatch(r"@[A-Za-z0-9._-]{3,30}", clean):
+        return clean
+    if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", clean):
+        return clean
+    if not re.match(r"(?i)^https?://", clean) and "/" not in clean and "\\" not in clean:
+        if re.fullmatch(r"[A-Za-z0-9_ .,'()&+!-]{2,100}", clean, flags=re.UNICODE):
+            return clean
+    raise ValueError("Enter a YouTube channel URL, @handle, exact channel name or public livestream URL.")
 
 
 def normalise_categories(value: Any) -> list[str]:
@@ -176,6 +187,16 @@ def mt5_review_for_session(instance_id: str) -> dict[str, Any] | None:
 def _pid_alive(pid: int | None) -> bool:
     if not pid or pid <= 1:
         return False
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                 "Get-Process -Id " + str(int(pid)) + " -ErrorAction Stop | Out-Null"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False,
+            )
+            return result.returncode == 0
+        except Exception:
+            return False
     try:
         os.kill(pid, 0)
         return True
@@ -184,6 +205,20 @@ def _pid_alive(pid: int | None) -> bool:
 
 
 def _is_ingest_pid(pid: int) -> bool:
+    # Confirm a PID belongs to our stream worker before terminating it.
+    if os.name == "nt":
+        try:
+            command = (
+                '$p = Get-CimInstance Win32_Process -Filter "ProcessId = ' + str(int(pid)) + '"; '
+                'if ($p) { $p.CommandLine }'
+            )
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True, text=True, timeout=4, check=False,
+            )
+            return "stream_ingest.py" in (result.stdout or "")
+        except Exception:
+            return False
     try:
         raw = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
         return "stream_ingest.py" in raw
@@ -270,6 +305,57 @@ def _normalise_channel(body: dict[str, Any], existing: dict[str, Any] | None = N
     }
 
 
+
+@router.get("/discovery/status")
+def youtube_discovery_status():
+    from youtube_live_scheduler import get_discovery_state
+    state = get_discovery_state()
+    state["catalog_count"] = len(_all_channels())
+    state["active_count"] = _active_count()
+    state["active_limit"] = 1
+    return state
+
+
+@router.post("/discovery/custom-query")
+async def youtube_discovery_custom_query(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Expected a JSON object with a custom search query.")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected a JSON object with a custom search query.")
+    from youtube_live_scheduler import set_custom_query
+    try:
+        return set_custom_query(str(body.get("query") or ""))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post("/discovery/scan-now")
+async def youtube_discovery_scan_now():
+    from youtube_live_scheduler import scan_once
+    return await scan_once()
+
+
+@router.post("/search-live")
+async def search_live_endpoint(request: Request):
+    """Find currently broadcasting public YouTube videos for an operator query."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Expected a JSON object with a search query.")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected a JSON object with a search query.")
+    query = str(body.get("query") or "").strip()
+    try:
+        results = await search_live_streams(query, body.get("limit", 10))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
+    return {"ok": True, "query": " ".join(query.split()), "count": len(results),
+            "results": results, "live_only": True}
+
 @router.get("/catalog")
 def get_catalog():
     channels = _all_channels()
@@ -325,9 +411,9 @@ async def set_settings(request: Request):
         body = await request.json()
         limit = int(body.get("active_limit"))
     except Exception:
-        raise HTTPException(422, "active_limit must be an integer from 1 to 8.")
+        raise HTTPException(422, "This PC supports exactly one active feed worker.")
     if not 1 <= limit <= MAX_ACTIVE_STREAMS:
-        raise HTTPException(422, "active_limit must be between 1 and 8.")
+        raise HTTPException(422, "This PC supports exactly one active feed worker.")
     with _LOCK:
         active = _active_count()
         if limit < active:
@@ -354,6 +440,7 @@ async def start_stream(request: Request):
     if market_type not in channel.get("categories", []):
         raise HTTPException(422, "This channel is not assigned to the selected category.")
     url = str(body.get("url") or channel.get("url") or "").strip()
+    auto_discovery = body.get("auto_discovery") is True
     try:
         url = validate_youtube_url(url)
     except ValueError as exc:
@@ -373,7 +460,7 @@ async def start_stream(request: Request):
                 return {"ok": True, "already_running": True, "stream": _session_status(existing)}
         active, limit = _active_count(), _active_limit()
         if active >= limit:
-            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). The hard active-worker maximum is 8; raise it gradually only when your device and Gemini quota can sustain it.")
+            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). The hard active-worker maximum is 1; raise it gradually only when your device and Gemini quota can sustain it.")
         log_path = ROOT / f".multi_stream_{instance_id}.log"
         api_base = os.getenv("QUANT_PILOT_API_BASE", "http://127.0.0.1:8000").rstrip("/")
         command = [
@@ -383,7 +470,7 @@ async def start_stream(request: Request):
             "--underlying", underlying, "--market-type", market_type,
             "--mt5-symbol", mt5_symbol, "--stream-id", instance_id,
             "--channel-name", str(channel.get("name") or channel_id)[:100],
-            "--fps", os.getenv("QP_MULTI_STREAM_FPS", "1"),
+            "--fps", os.getenv("QP_MULTI_STREAM_FPS", "0.25"),
             "--gemini-fps", os.getenv("QP_MULTI_GEMINI_FPS", "0.5"),
             "--max-side", os.getenv("QP_MULTI_MAX_SIDE", "960"),
             "--jpeg-quality", os.getenv("QP_MULTI_JPEG_QUALITY", "78"),
@@ -394,7 +481,7 @@ async def start_stream(request: Request):
         try:
             with log_path.open("ab") as log_file:
                 proc = subprocess.Popen(command, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=log_file,
-                                        stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                                        stderr=subprocess.STDOUT, env=env, **({"creationflags": (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))} if os.name == "nt" else {"start_new_session": True}))
         except OSError as exc:
             raise HTTPException(500, f"Could not start stream worker: {type(exc).__name__}: {exc}")
         item = {
@@ -406,10 +493,14 @@ async def start_stream(request: Request):
             "last_decision": "WAIT", "last_confidence": 0, "last_review": None, "latest_transcript": "",
             "frame": None, "frame_sequence": 0, "frame_at": 0.0, "heartbeat_at": 0.0,
             "last_error": "", "log_file": log_path.name,
+            "auto_discovery": auto_discovery,
+            "auto_discovery_video_id": str(body.get("auto_discovery_video_id") or ""),
+            "auto_discovery_video_url": str(body.get("auto_discovery_video_url") or ""),
+            "auto_discovery_channel_url": str(body.get("auto_discovery_channel_url") or channel.get("url") or ""),
         }
         _PROCESSES[instance_id] = proc
         _SESSIONS[instance_id] = item
-    if url != channel.get("url"):
+    if url != channel.get("url") and not auto_discovery:
         try:
             _save_override(dict(channel, url=url))
         except OSError:
@@ -425,22 +516,31 @@ def _stop_instance(instance_id: str) -> dict[str, Any]:
     proc = item.get("process")
     try:
         if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            if os.name == "nt":
+                subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=False)
                 proc.wait(timeout=3)
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
         elif item.get("pid"):
             pid = int(item["pid"])
             if _pid_alive(pid) and _is_ingest_pid(pid):
-                os.kill(pid, signal.SIGTERM)
-                for _ in range(20):
-                    if not _pid_alive(pid):
-                        break
-                    time.sleep(0.1)
-                if _pid_alive(pid) and _is_ingest_pid(pid):
-                    os.kill(pid, signal.SIGKILL)
+                if os.name == "nt":
+                    subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=False)
+                else:
+                    os.kill(pid, signal.SIGTERM)
+                    for _ in range(20):
+                        if not _pid_alive(pid):
+                            break
+                        time.sleep(0.1)
+                    if _pid_alive(pid) and _is_ingest_pid(pid):
+                        os.kill(pid, signal.SIGKILL)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         item["last_error"] = "Worker stop signal could not be confirmed."
     item["status"] = "STOPPED"

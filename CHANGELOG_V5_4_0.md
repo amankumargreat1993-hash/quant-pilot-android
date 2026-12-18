@@ -1,3 +1,5 @@
+> Historical release notes only. Superseded by the current automatic DEMO/LIVE implementation documented in README.md.
+
 # QUANT PILOT V5.4.0
 
 - Added companion heartbeat endpoint and dashboard diagnosis states including phone-captured versus backend-uploaded counts.

@@ -72,21 +72,28 @@ class StreamIngestHelpersTest(unittest.TestCase):
         result = ffmpeg_headers({"User-Agent": "TestAgent", "X-Bad": "bad\r\nInjected: yes"})
         self.assertEqual(result, "User-Agent: TestAgent\r\n")
 
-    def test_installed_backend_routes_direct_source_by_mode_and_locks_real(self):
+    def test_mt5_stream_logging_reflects_automatic_mode(self):
+        source = Path(__file__).resolve().parents[1] / "backend" / "stream_ingest.py"
+        text = source.read_text(encoding="utf-8")
+        self.assertIn("automatic DEMO/LIVE routing", text)
+        self.assertNotIn("operator must approve a candidate", text)
+
+    def test_installed_backend_routes_direct_source_by_mode_without_manual_approval(self):
         main_file = BACKEND / "main.py"
         if not main_file.exists():
             self.skipTest("Run after applying the patch to the QUANT PILOT checkout.")
         source = main_file.read_text(encoding="utf-8")
         self.assertIn('capture_source: str = Field(default="ANDROID_SCREEN"', source)
-        self.assertIn('REAL_EXECUTION_RELEASED = False', source)
+        self.assertIn('REAL_EXECUTION_RELEASED = True', source)
         # The general AI reviewer is advisory only. Demo execution is wired
         # only through the separately authenticated presenter-command path.
         self.assertIn('AI reviewer is advisory only. Execution requires a separate explicit, current, validated presenter instruction', source)
         self.assertIn('async def process_presenter_segment', source)
         self.assertIn('validate_presenter_command(', source)
-        self.assertIn('auto_execute_demo_stream(signal, int(validated.get("command_confidence") or 0), body, [], [], instruction_id)', source)
-        self.assertIn('REAL_EXECUTION_RELEASED = False', source)
-        self.assertIn('if not live_orders_enabled():', source)
+        self.assertIn('auto_execute_real_stream if mode == "LIVE" else auto_execute_demo_stream', source)
+        self.assertIn('REAL_EXECUTION_RELEASED = True', source)
+        self.assertIn('def auto_execute_real_stream(', source)
+        self.assertIn('manual_approval_required\": False', source)
         self.assertNotIn('if selected_mode == "DEMO" and decision == "REVIEW_SIGNAL":', source)
 
 
