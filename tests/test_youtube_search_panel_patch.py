@@ -55,9 +55,10 @@ class YouTubeSearchPanelPatchTests(unittest.TestCase):
   if(action==='stop') { await api(`/api/multi-streams/instances/${encodeURIComponent(control.dataset.streamId)}/stop`,{method:'POST',body:'{}'}); }
 """
         result = PATCHER.patch_manual_stop_controls(source)
-        self.assertIn("const stoppableStatus = item => item && item.status !== 'STOPPED';", result)
+        self.assertIn("const stoppableStatus = item => Boolean(item && item.pid_alive);", result)
+        self.assertIn("const retryableStatus = item => !stoppableStatus(item)", result)
         self.assertIn("if (stoppableStatus(item)) actions.appendChild(button('Stop livestream'", result)
-        self.assertIn("else if (!active) actions.appendChild(button(url ? 'Start'", result)
+        self.assertIn("else if (retryableStatus(item)) actions.appendChild(button(url ?", result)
         self.assertIn("/api/multi-streams/instances/${encodeURIComponent(control.dataset.streamId)}/stop", result)
 
     def test_manual_stop_patch_is_idempotent(self):

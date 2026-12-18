@@ -1,4 +1,4 @@
-/* Isolated dashboard controls for up to 50 saved channels and 1 active stream instance. */
+/* Isolated dashboard controls for up to 50 saved channels and adaptive concurrent stream instances. */
 (() => {
   const $ = id => document.getElementById(id);
   const required = ['multiMarket','multiChannel','multiUrl','multiStart','multiStop','multiStopAll','multiStreamList'];
@@ -32,8 +32,9 @@
   const instanceId = (channelId, market) => `${channelId}-${market === 'MT5' ? 'mt5' : 'nse_options'}`;
   const getSelectedChannel = () => state.channels.find(item => item.id === $('multiChannel').value) || null;
   const statusFor = (channelId, market) => state.streams.find(item => item.stream_id === instanceId(channelId, market));
-  const activeStatus = item => item && !['STOPPED','ERROR'].includes(item.status) && item.pid_alive;
-  const stoppableStatus = item => item && item.status !== 'STOPPED';
+  const activeStatus = item => Boolean(item && !['STOPPED','ERROR','ENDED'].includes(item.status) && item.pid_alive);
+  const stoppableStatus = item => Boolean(item && item.pid_alive);
+  const retryableStatus = item => !stoppableStatus(item) && (!item || ['STOPPED','ERROR','ENDED'].includes(item.status));
   const setMessage = value => { $('multiMessage').textContent = value; };
 
   function renderChannelSelect() {
@@ -81,6 +82,13 @@
       const decision = `${item.last_decision || 'WAIT'} · reading confidence ${Number(item.last_confidence || 0)}%`;
       card.appendChild(node('div', `multi-decision ${item.last_decision === 'REVIEW_SIGNAL' ? 'goodtxt' : item.last_decision === 'NO_TRADE' ? 'badtxt' : ''}`, decision));
       if (item.last_error) card.appendChild(node('div', 'multi-stream-meta badtxt', item.last_error));
+      if (item.status === 'ERROR' && item.worker_log_tail) {
+        const diagnostic = document.createElement('details');
+        diagnostic.className = 'multi-stream-diagnostics';
+        const summary = node('summary', 'hint badtxt', 'Worker startup diagnostics');
+        const pre = node('pre', 'tiny', item.worker_log_tail);
+        diagnostic.append(summary, pre); card.appendChild(diagnostic);
+      }
       if (item.last_review?.signal) {
         const signal = item.last_review.signal;
         const summary = market === 'MT5'
@@ -114,7 +122,7 @@
     const actions = node('div', 'multi-stream-actions');
     if (stoppableStatus(item)) actions.appendChild(button('Stop livestream', 'danger', 'stop', {streamId:item.stream_id}));
     if (active && item?.frame_found) actions.appendChild(button(state.expandedFrames.has(item.stream_id) ? 'Hide frame' : 'Show frame', 'secondary', 'frame', {streamId:item.stream_id}));
-    else if (!active) actions.appendChild(button(url ? 'Start' : 'Add URL', 'secondary', url ? 'start' : 'select', {channelId:channel.id, market}));
+    else if (retryableStatus(item)) actions.appendChild(button(url ? (item?.status === 'ERROR' ? 'Retry stream' : 'Start') : 'Add URL', 'secondary', url ? 'start' : 'select', {channelId:channel.id, market}));
     if (url) {
       const link = document.createElement('a'); link.className = 'link'; link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open YouTube';
       actions.appendChild(link);
@@ -131,7 +139,7 @@
     if (!channels.length) { host.appendChild(node('div','hint','No channels in this category. Add one above.')); return; }
     channels.forEach(channel => host.appendChild(renderStreamRow(channel, market)));
     const active = state.streams.filter(activeStatus).length;
-    $('multiActiveCount').textContent = `${active} / ${$('multiActiveLimit').value || 4} active`;
+    $('multiActiveCount').textContent = `${active} / ${$('multiActiveLimit').value || 10} active · shared Qwen/Whisper`;
   }
 
   async function refreshQueue() {
@@ -152,9 +160,9 @@
       renderChannelSelect();
       if (old && $('multiChannel').querySelector(`option[value="${CSS.escape(old)}"]`)) $('multiChannel').value = old;
       renderStreams();
-      if (document.activeElement !== $('multiActiveLimit')) $('multiActiveLimit').value = String(status.active_limit || 4);
+      if (document.activeElement !== $('multiActiveLimit')) { $('multiActiveLimit').max = String(status.hardware_ceiling || status.resource_profile?.capacity || 10); $('multiActiveLimit').value = String(status.active_limit || 10); }
       $('multiStreamCount').textContent = `${catalog.count || state.channels.length} / 50 saved`;
-      $('multiActiveCount').textContent = `${status.active_count || 0} / ${status.active_limit || 4} active`;
+      $('multiActiveCount').textContent = `${status.active_count || 0} / ${status.active_limit || 10} active · CPU ${status.resource_profile?.cpu_percent ?? '—'}% · RAM free ${status.resource_profile?.memory_available_mb ?? '—'} MB · shared Qwen/Whisper`;
       await refreshQueue();
     } catch (error) {
       $('multiStreamList').replaceChildren(node('div','hint badtxt',`Multi-stream API unavailable: ${error.message}`));
@@ -164,7 +172,9 @@
   async function startChannel(channelId, market) {
     const channel = state.channels.find(item => item.id === channelId);
     if (!channel) throw new Error('Select a saved channel first.');
-    const url = channelId === $('multiChannel').value ? $('multiUrl').value.trim() : (channel.url || '');
+    const existingStream = statusFor(channelId, market);
+    const selectedUrl = channelId === $('multiChannel').value ? $('multiUrl').value.trim() : '';
+    const url = existingStream?.url || selectedUrl || channel.url || '';
     if (!url) throw new Error('Paste a public YouTube channel/live URL before starting this channel.');
     const payload = {channel_id:channelId, market_type:market, url,
       underlying: channelId === $('multiChannel').value ? $('multiUnderlying').value : (channel.default_underlying || 'NIFTY'),
@@ -199,7 +209,7 @@
     catch(error){setMessage(error.message);}
   });
   $('multiActiveLimit').addEventListener('change', async () => {
-    const value = Math.max(1,Math.min(1,Number($('multiActiveLimit').value||1)));
+    const value = Math.max(1,Math.min(Number($('multiActiveLimit').max||10),Number($('multiActiveLimit').value||10)));
     $('multiActiveLimit').value=String(value);
     try { const result = await api('/api/multi-streams/settings',{method:'POST',body:JSON.stringify({active_limit:value})}); setMessage(`Concurrent limit set to ${result.active_limit}.`); await refreshAll(); }
     catch(error){setMessage(error.message);}
@@ -260,10 +270,10 @@
       const searchButton = $('youtubeLiveSearch');
       searchButton.disabled = true;
       searchButton.textContent = 'Searching YouTube…';
-      liveResultsHost.replaceChildren(node('div','hint','Checking currently active public livestreams…'));
+      liveResultsHost.replaceChildren(node('div','hint','Checking public livestreams; prefer 500+ concurrent viewers, otherwise top five by popularity…'));
       try {
         const result = await api('/api/multi-streams/search-live', {
-          method:'POST', body:JSON.stringify({query, limit:10})
+          method:'POST', body:JSON.stringify({query, limit:5})
         });
         discoveredLiveResults = Array.isArray(result.results) ? result.results : [];
         liveResultsHost.replaceChildren();
@@ -273,7 +283,7 @@
         discoveredLiveResults.forEach((item,index) => {
           const row = node('div','multi-stream-row');
           row.appendChild(node('b','multi-stream-name',item.title));
-          row.appendChild(node('div','multi-stream-meta',`${item.channel_name} · LIVE NOW · found ${item.discovered_at || 'just now'}`));
+          row.appendChild(node('div','multi-stream-meta',`${item.channel_name} · LIVE NOW · ${item.live_viewers == null ? 'live viewers unavailable' : item.live_viewers.toLocaleString() + ' concurrent viewers'} · ${item.selection_reason || 'popularity ranked'} · popularity rank #${item.popularity_rank || index + 1}`));
           const actions = node('div','multi-stream-actions');
           const open = document.createElement('a'); open.className='link'; open.href=item.video_url; open.target='_blank'; open.rel='noopener noreferrer'; open.textContent='Open livestream';
           actions.appendChild(open);
@@ -281,7 +291,7 @@
           row.appendChild(actions);
           liveResultsHost.appendChild(row);
         });
-        setMessage(`${result.count || 0} verified current LIVE result(s) for: ${query}`);
+        setMessage(`${result.count || 0} current LIVE result(s) for: ${query} · ${result.fallback_used ? "popularity fallback" : "500+ viewer filter"}`);
       } catch (error) {
         liveResultsHost.replaceChildren(node('div','hint badtxt',error.message));
         setMessage('YouTube search failed: ' + error.message);
@@ -325,19 +335,40 @@
       const state = await api('/api/multi-streams/discovery/status');
       const nextAt = state.next_scan_at ? new Date(state.next_scan_at).toLocaleString() : 'starting now';
       const lastAt = state.last_scan_at ? new Date(state.last_scan_at).toLocaleString() : 'not yet scanned';
+      const activeLimit = state.active_limit || state.resource_profile?.capacity || 10;
+      const profile = state.resource_profile || {};
       const lines = [node('div','hint',`Last scan: ${lastAt} · next scan: ${nextAt} · every 15 minutes`),
-        node('div','hint',`Verified live results: ${state.query_results_count || 0} · saved channels: ${state.catalog_count ?? '—'} · active AI feeds: ${state.active_count ?? 0}/1`)];
-      if (state.active_auto_stream) lines.push(node('div','notice',`Auto-following: ${state.active_auto_stream.channel_name || state.active_auto_stream.stream_id} · ${state.active_auto_stream.status || 'STARTING'}`));
+        node('div','hint',`Verified live results: ${state.query_results_count || 0} · saved channels: ${state.catalog_count ?? '—'} · active AI feeds: ${state.active_count ?? 0}/${activeLimit} · ${profile.physical_cores || '—'} physical cores · ${profile.memory_available_mb ?? '—'} MB free RAM`)];
+      if (Array.isArray(state.active_auto_streams) && state.active_auto_streams.length) {
+        state.active_auto_streams.forEach(feed => lines.push(node('div','notice',`Auto-following: ${feed.channel_name || feed.stream_id} · ${feed.status || 'STARTING'} · ${feed.query || ''}`)));
+      } else if (state.active_auto_stream) lines.push(node('div','notice',`Auto-following: ${state.active_auto_stream.channel_name || state.active_auto_stream.stream_id} · ${state.active_auto_stream.status || 'STARTING'}`));
+      const scanNow = button('Scan now', 'secondary', 'scan-now');
+      scanNow.addEventListener('click', async () => {
+        scanNow.disabled = true; scanNow.textContent = 'Scanning…';
+        try { await api('/api/multi-streams/discovery/scan-now',{method:'POST',body:'{}'}); await refreshAutoDiscoveryState(); }
+        catch (scanError) { lines.push(node('div','hint badtxt',`Scan failed: ${scanError.message}`)); autoDiscoveryHost.replaceChildren(...lines); }
+        finally { scanNow.disabled = false; scanNow.textContent = 'Scan now'; }
+      });
+      lines.push(scanNow);
       (state.latest_results || []).slice(0,10).forEach(item => {
         const row = node('div','multi-stream-row');
         row.appendChild(node('b','multi-stream-name',item.title || 'YouTube livestream'));
-        row.appendChild(node('div','multi-stream-meta',`${item.channel_name || 'Unknown channel'} · ${item.market_type || 'UNCLASSIFIED'} · ${item.search_query || ''} · ${item.catalogued ? 'saved' : 'not catalogued'}`));
+        row.appendChild(node('div','multi-stream-meta',`${item.channel_name || 'Unknown channel'} · ${item.market_type || 'UNCLASSIFIED'} · ${item.live_viewers == null ? 'viewers unknown' : item.live_viewers.toLocaleString() + ' live viewers'} · ${item.selection_reason || 'popularity ranked'} · ${item.search_query || ''} · ${item.catalogued ? 'saved' : 'not catalogued'}`));
         if (item.video_url && /^https:\/\//i.test(item.video_url)) {
           const link = document.createElement('a'); link.className='link'; link.href=item.video_url; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='Open current livestream'; row.appendChild(link);
         }
         lines.push(row);
       });
-      if (state.last_scan_errors && state.last_scan_errors.length) lines.push(node('div','hint badtxt',`${state.last_scan_errors.length} search error(s); next cycle will retry.`));
+      if (state.last_scan_errors && state.last_scan_errors.length) {
+        lines.push(node('div','hint badtxt',`${state.last_scan_errors.length} search error(s); the scheduler will retry automatically. Details:`));
+        state.last_scan_errors.slice(0,5).forEach(error => {
+          const row = node('div','multi-stream-meta badtxt',`${error.query || 'YouTube search'} — ${error.error || 'unknown search failure'}`);
+          lines.push(row);
+        });
+      }
+      if (state.auto_start_errors && state.auto_start_errors.length) {
+        state.auto_start_errors.slice(0,3).forEach(error => lines.push(node('div','multi-stream-meta badtxt',`Auto-start ${error.channel || ''}: ${error.error || ''}`)));
+      }
       autoDiscoveryHost.replaceChildren(...lines);
     } catch (error) { autoDiscoveryHost.replaceChildren(node('div','hint badtxt','Automatic discovery status unavailable: ' + error.message)); }
   }

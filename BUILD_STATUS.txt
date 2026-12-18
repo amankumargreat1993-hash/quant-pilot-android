@@ -1,15 +1,21 @@
-QUANT PILOT BUILD STATUS
-========================
-Source version: QUANT PILOT automatic execution / multi-stream local AI.
-Validated here: 230-test suite, Python compileall, JavaScript syntax, release source validator and fresh ZIP integrity. See PACKAGE_VALIDATION_REPORT.txt.
-Not validated here: Windows 10 build 14393 installation and live NTFS ACL application, actual Qwen/Whisper performance on the i3/8 GB PC, MetaEditor compile, IC Markets terminal, live/demo orders against actual Zerodha/Angel One accounts, 24/7 soak test, Android APK binary.
+QUANT PILOT BUILD STATUS — 10-FEED / POPULARITY RELEASE
+=======================================================
+Target: Windows 10 x64 build 14393, Intel Core i3-7100, 8 GB RAM.
 
-DEMO and LIVE execution paths are implemented with no per-trade manual approval. Account mode, broker session, fresh quote, risk, order reconciliation, protective stop and recovery checks remain active. See README.md and BROKER_REQUIREMENTS.md.
+Verified in the build container:
+- Python test suite: 275 tests passed.
+- Python backend/tests compile and source-contract validation passed.
+- All backend static JavaScript files pass Node syntax checks.
+- 10-feed software ceiling (5 NSE + 5 MT5), per-market quota, adaptive new-feed admission, 500 concurrent-viewer YouTube filter/fallback, and 480p minimum have regression coverage.
 
-Windows Hugging Face and unittest diagnostics use Start-Process with separate stdout/stderr capture and check the native child ExitCode. Benign stderr text does not abort setup.
+The YouTube picker returns up to five confirmed-public live videos with at least 500 concurrent viewers. Only if none qualify does it use the top five live results by popularity. Lifetime views never satisfy the 500 live-viewer threshold.
 
-Windows database-backup privacy: the code applies restrictive NTFS ACLs to pre-migration backups (current user, LocalSystem and Administrators only; inherited grants removed). POSIX uses mode 0600. The Windows ACL commands are regression-tested via mocks but not executed on a Windows host in this build environment.
+Important target limitations:
+- The 10 feeds are concurrent capture sessions; all feeds share one Qwen vision lane and one Whisper speech lane. Reviews are staggered, and adaptive CPU/RAM headroom may admit fewer than ten. Ten simultaneous real-time AI analysts are not promised.
+- The source package has not been installed/benchmarked on the user's exact Windows 10 build 14393 machine in this build environment.
+- MQL5 source has not been compiled in MetaEditor or exercised in an IC Markets terminal here.
+- No actual Zerodha, Angel One or IC Markets account authentication/order/fill was tested; unit tests use fake adapters and terminal receipts.
+- Android monitor source and GitHub APK workflow are included; no compiled APK binary is included.
+- This exact release has not been pushed to the GitHub main branch from this build environment.
 
-Dashboard fill audio: distinct synthesized DEMO and REAL tones are triggered only by simulated or broker/MT5-terminal-confirmed fills (not order submission). Keep the dashboard open, sounds ON, and click/tap the dashboard once to unlock browser audio.
-
-- Git whitespace fix: changed-source normalizer runs before staging; strict diff --check remains enabled.
+DEMO and LIVE execution paths exist in source. Broker-side confirmation remains authoritative. Test in DEMO first; verify confirmed fills and protective orders in the broker/terminal. 24/7 operation requires the Windows PC to remain powered, awake, signed in and online.

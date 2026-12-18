@@ -4,7 +4,7 @@
 **Repository:** https://github.com/amankumargreat1993-hash/quant-pilot-android<br>
 **Target:** Windows 10 x64 build 14393, Intel Core i3-7100 (2 cores / 4 threads), 8 GB RAM<br>
 **Local inference:** llama.cpp CPU, Qwen3-VL 2B Q4_K_M + Q8 mmproj, Faster-Whisper base int8<br>
-**Resource rule:** up to 50 saved channel records, exactly 1 active full AI-analysis stream globally on this PC.
+**Resource rule:** up to 50 saved channels; hard capture ceiling 10 concurrent feeds total (maximum 5 NSE_OPTIONS + 5 MT5), subject to live CPU/RAM admission limits. All feeds share one Qwen vision lane and one Whisper lane with staggered reviews; this is not ten simultaneous real-time AI analysts. Never downscale a selected video below 480p; reject streams without verified 480p+ video.
 
 ## Mission
 
@@ -49,7 +49,7 @@ Run the following exact public-live search presets plus user custom query every 
 3. `GOLD BTCUSD TRADING LIVE`
 4. `FOREX GOLD BTCUSD TRADING LIVE`
 
-Resolve channel URLs, handles, IDs and exact unique names to a current live video. Save up to 50 channel definitions. Automatically add new live results to the dashboard; analyse one active feed globally on this hardware. Check the exact active video every 60 seconds; stop only when metadata confirms the video ended. Treat network failures as UNKNOWN. Allow manual per-feed Stop and suppress the stopped video from immediate restart. Auto-follow/reconnect subsequent broadcasts after a new live ID appears.
+Resolve channel URLs, handles, IDs and exact unique names to a current live video. Save up to 50 channel definitions. Automatically add new live results to the dashboard; for each query, prefer up to five public current livestreams with at least 500 concurrent viewers, sorted by concurrent viewers. If any qualify, return only qualifying streams (do not pad with under-500 results). Only when none reach 500, fall back to the top five current-live results sorted by popularity (concurrent viewers when known, then total views, then original YouTube search rank). Lifetime `view_count` never satisfies the 500-live-viewer threshold. Capture up to ten feeds concurrently (five NSE + five MT5); time-slice visual/audio AI through shared single-flight model lanes and dynamically reduce new admissions under CPU/RAM pressure. Check the exact active video every 60 seconds; stop only when metadata confirms the video ended. Treat network failures as UNKNOWN. Allow manual per-feed Stop and suppress the stopped video from immediate restart. Auto-follow/reconnect subsequent broadcasts after a new live ID appears.
 
 ## Dashboard
 
@@ -57,7 +57,7 @@ Keep the UI clear and responsive. Present detected livestreams with channel/titl
 
 ## Windows 10 build 14393 resource design
 
-Use local CPU `llama.cpp`, Qwen3-VL 2B Q4, Q8 projector, Faster-Whisper base int8, one inference slot, 720p decode, low FPS, bounded frame/audio/task queues and conservative dashboard polling. Do not install Ollama or require Windows Update/WinGet. Detect Python 3.11/3.12 directly. Installer must install dependencies, resume model downloads, force a fresh model download automatically after integrity failure, and log diagnostics. Preserve `.env`, SQLite trade DB, channel settings and private bridge secrets before replacing the checkout. Overlay the exact tested source snapshot; do not chain brittle source patchers. Run the full source suite only after installing the backend virtualenv dependencies. Use `git add -A` under a strict `.gitignore` that excludes all keys, secrets, `.env`, databases, logs, local model files and build caches.
+Use local CPU `llama.cpp`, Qwen3-VL 2B Q4, Q8 projector, Faster-Whisper base int8, up to ten capture workers (five NSE + five MT5), and one shared single-flight visual-inference lane plus one shared speech lane. Ingest only verified 480p–720p video; sample at low FPS, decode keyframes for preview, bound frame/audio/task queues, stagger AI review slots, and reduce new admissions under measured CPU/RAM pressure. Do not install Ollama or require Windows Update/WinGet. Detect Python 3.11/3.12 directly. Installer must install dependencies, resume model downloads, force a fresh model download automatically after integrity failure, and log diagnostics. Preserve `.env`, SQLite trade DB, channel settings and private bridge secrets before replacing the checkout. Overlay the exact tested source snapshot; do not chain brittle source patchers. Run the full source suite only after installing the backend virtualenv dependencies. Use `git add -A` under a strict `.gitignore` that excludes all keys, secrets, `.env`, databases, logs, local model files and build caches.
 
 The 24/7 watchdog runs only while the Windows PC is powered on, awake, signed in and connected. Explain this honestly; no software can work through power loss, sleep or internet loss.
 

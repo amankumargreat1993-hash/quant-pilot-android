@@ -110,11 +110,24 @@ async def resolve_channel_name(channel_name: str) -> str:
     return next(iter(candidates.values()))
 
 
-async def search_live_streams(query: str, max_results: int = 10) -> list[dict[str, object]]:
-    """Return only explicitly public, currently-live YouTube search results.
+def _optional_count(value: object) -> int | None:
+    """Parse yt-dlp count metadata without treating unknown values as zero."""
+    try:
+        if value is None or isinstance(value, bool):
+            return None
+        count = int(value)
+        return max(0, count)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
-    Full metadata (not flat playlist stubs) is required to validate live state.
-    A title containing the word LIVE is never sufficient evidence.
+
+async def search_live_streams(query: str, max_results: int = 5) -> list[dict[str, object]]:
+    """Return up to five current public livestreams selected by live popularity.
+
+    Prefer streams with >=500 concurrent viewers, ranked by current concurrent
+    viewers. Only when *none* reach 500 do we fall back to the five most popular
+    current-live results, using concurrent viewers and then lifetime view count.
+    Historical view_count is never mistaken for current live viewers.
     """
     from datetime import datetime, timezone
 
@@ -122,11 +135,11 @@ async def search_live_streams(query: str, max_results: int = 10) -> list[dict[st
     if len(clean) < 3 or len(clean) > 160:
         raise ValueError("Enter a YouTube search query between 3 and 160 characters.")
     try:
-        limit = max(1, min(10, int(max_results)))
+        limit = max(1, min(5, int(max_results)))
     except (TypeError, ValueError):
-        limit = 10
+        limit = 5
 
-    command = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--dump-single-json", "ytsearch15:" + clean]
+    command = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--dump-single-json", "ytsearch30:" + clean]
     proc = await asyncio.create_subprocess_exec(
         *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
@@ -145,9 +158,9 @@ async def search_live_streams(query: str, max_results: int = 10) -> list[dict[st
         raise RuntimeError("YouTube returned invalid live-search metadata.") from exc
 
     discovered = datetime.now(timezone.utc).isoformat()
-    results: list[dict[str, object]] = []
+    candidates: list[dict[str, object]] = []
     seen: set[str] = set()
-    for entry in payload.get("entries") or []:
+    for search_rank, entry in enumerate(payload.get("entries") or [], start=1):
         if not isinstance(entry, dict):
             continue
         live_status = str(entry.get("live_status") or "").casefold()
@@ -156,7 +169,7 @@ async def search_live_streams(query: str, max_results: int = 10) -> list[dict[st
         if str(entry.get("availability") or "").casefold() != "public":
             continue
         video_id = str(entry.get("id") or "").strip()
-        video_url = str(entry.get("webpage_url") or entry.get("original_url") or "").strip()
+        video_url = str(entry.get("webpage_url") or entry.get("original_url") or entry.get("url") or "").strip()
         if not video_url and video_id:
             video_url = "https://www.youtube.com/watch?v=" + video_id
         if not video_url.startswith(("https://www.youtube.com/", "https://youtu.be/")) or video_url in seen:
@@ -169,15 +182,41 @@ async def search_live_streams(query: str, max_results: int = 10) -> list[dict[st
         if not channel_url.startswith("https://www.youtube.com/"):
             # A watch URL without a stable channel URL cannot follow the next show.
             continue
-        results.append({
+        live_viewers = _optional_count(entry.get("concurrent_view_count"))
+        lifetime_views = _optional_count(entry.get("view_count"))
+        candidates.append({
             "video_id": video_id[:32],
             "title": str(entry.get("title") or "YouTube livestream")[:200],
             "channel_name": str(entry.get("channel") or entry.get("uploader") or entry.get("creator") or "Unknown channel")[:120],
             "channel_url": channel_url[:500],
             "video_url": video_url[:500],
             "thumbnail": str(entry.get("thumbnail") or "")[:1000],
-            "live_status": "is_live", "is_live": True, "discovered_at": discovered,
+            "live_status": "is_live", "is_live": True,
+            "live_viewers": live_viewers,
+            "view_count": lifetime_views,
+            "popularity_score": live_viewers if live_viewers is not None else (lifetime_views or 0),
+            "search_rank": search_rank,
+            "discovered_at": discovered,
         })
-        if len(results) >= limit:
-            break
-    return results
+
+    # Only concurrent_view_count satisfies the 500-live-viewer threshold.
+    qualified = [item for item in candidates
+                 if isinstance(item.get("live_viewers"), int) and int(item["live_viewers"]) >= 500]
+    if qualified:
+        ranked = sorted(qualified, key=lambda item: (
+            int(item.get("live_viewers") or 0), int(item.get("view_count") or 0),
+            -int(item.get("search_rank") or 0)), reverse=True)
+        reason = "500+ concurrent live viewers"
+    else:
+        # Popularity fallback: current viewers first, then total video views;
+        # YouTube's original search order is the stable tie-break when counts
+        # are unavailable or equal.
+        ranked = sorted(candidates, key=lambda item: (
+            int(item.get("live_viewers") or 0), int(item.get("view_count") or 0),
+            -int(item.get("search_rank") or 0)), reverse=True)
+        reason = "top five by popularity; no current live result reached 500 viewers"
+    selected = ranked[:limit]
+    for rank, item in enumerate(selected, start=1):
+        item["popularity_rank"] = rank
+        item["selection_reason"] = reason
+    return selected

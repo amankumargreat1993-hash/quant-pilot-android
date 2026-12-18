@@ -9,12 +9,12 @@
 <body>
 <div class="wrap">
   <header class="top">
-    <div><div class="eyebrow">50 SAVED CHANNELS · 1 ACTIVE LOCAL-AI FEED MAXIMUM</div><h1>QUANT PILOT</h1><div class="muted">NIFTY · BANKNIFTY · XAUUSD · BTCUSD · stream + broker workspace</div></div>
+    <div><div class="eyebrow">50 SAVED CHANNELS · ADAPTIVE SHARED-AI FEEDS</div><h1>QUANT PILOT</h1><div class="muted">NIFTY · BANKNIFTY · XAUUSD · BTCUSD · stream + broker workspace</div></div>
     <div class="pill green" id="serverState">Connecting…</div>
   </header>
 
   <section class="card multi-stream-card" id="multiStreamWorkspace">
-    <div class="section-head"><div><h2>Multi-channel live monitor</h2><div class="hint">Up to 50 saved channels · separate audio, video, AI and session state</div></div><span class="pill" id="multiStreamCount">0 / 50</span></div>
+    <div class="section-head"><div><h2>Multi-channel live monitor</h2><div class="hint">Up to 50 saved channels · max 10 active feeds (5 NSE + 5 MT5) · one shared AI pipeline</div></div><span class="pill" id="multiStreamCount">0 / 50</span></div>
     <div class="auto-execution-panel">
       <div class="section-head"><div><h3>Automatic execution</h3><div class="hint">One Start/Stop control per detected livestream. Validated presenter instructions are executed automatically in the selected account mode.</div></div><span class="pill" id="autoExecutionState">Loading…</span></div>
       <div class="grid2 compact-grid">
@@ -37,7 +37,7 @@
         <div><label for="youtubeLiveQuery">YouTube search query</label><input id="youtubeLiveQuery" maxlength="160" value="NIFTY BANKNIFTY OPTION BUYING LIVE" placeholder="Type any YouTube live search"></div>
       </div>
       <button id="youtubeLiveSearch" class="secondary full" type="button">Search current LIVE videos</button>
-      <div id="youtubeLiveResults" class="multi-stream-list" aria-live="polite"><div class="hint">Search to discover currently active public broadcasts. Old videos are not returned as live.</div></div>
+      <div id="youtubeLiveResults" class="multi-stream-list" aria-live="polite"><div class="hint">Search only current public livestreams. Prefer 500+ concurrent viewers; if none qualify, show the top five by popularity. Never select below 480p.</div></div>
       <div class="section-head"><h3>Automatic discovery · every 15 minutes</h3></div>
       <div id="youtubeAutoDiscoveryState" class="multi-stream-list" aria-live="polite"><div class="hint">The backend scheduler runs independently of this dashboard.</div></div>
     </div>
@@ -47,11 +47,11 @@
       <div class="multi-full"><label for="multiUrl">YouTube channel / live URL</label><input id="multiUrl" inputmode="url" placeholder="https://www.youtube.com/@channel/live"></div>
       <div id="multiUnderlyingWrap"><label for="multiUnderlying">NSE underlying</label><select id="multiUnderlying"><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANKNIFTY</option></select></div>
       <div id="multiMt5SymbolWrap" class="hidden"><label for="multiMt5Symbol">IC Markets MT5 symbol (exact Market Watch name)</label><input id="multiMt5Symbol" value="XAUUSD" placeholder="e.g. XAUUSD"></div>
-      <div><label for="multiActiveLimit">Maximum simultaneous streams (1 on this PC)</label><input id="multiActiveLimit" type="number" min="1" max="1" value="1"></div>
+      <div><label for="multiActiveLimit">Maximum active capture feeds (up to 10; 5 NSE + 5 MT5; auto-downshifts under pressure)</label><input id="multiActiveLimit" type="number" min="1" max="10" value="10"></div>
     </div>
     <div class="rowline multi-actions"><button id="multiStart" class="primary">Start selected channel</button><button id="multiStop" class="secondary">Stop selected</button><button id="multiStopAll" class="danger">Stop all</button></div>
     <p class="hint" id="multiMessage">Select a channel and start it. Channels with a verified live URL are prefilled; add the exact current livestream URL when needed.</p>
-    <div class="notice multi-notice"><b>Performance note:</b> You can save up to 50 channel definitions. On the Intel Core i3-7100 / 8 GB PC, one active feed is the hard global maximum across NSE_OPTIONS and MT5. Vision and speech use separate bounded low-thread inference lanes; stale work is dropped rather than queued.</div>
+    <div class="notice multi-notice"><b>Performance note:</b> You can save up to 50 channel definitions and run up to 10 live feeds total (maximum 5 NSE + 5 MT5). All feeds share one Qwen vision lane and one Whisper audio lane; AI reviews are staggered, not simultaneous real-time analysis on every feed. The two-core / 8 GB PC may downshift new-feed admission under CPU/RAM pressure. Source video is never selected below 480p; low-load frame sampling uses keyframes.</div>
     <details class="multi-add"><summary>Add / edit a channel (you can add more tomorrow)</summary>
       <label for="newChannelName">Channel name</label><input id="newChannelName" maxlength="100" placeholder="YouTube channel name">
       <label for="newChannelCategories">Market category</label><select id="newChannelCategories"><option value="NSE_OPTIONS">NIFTY / BANKNIFTY options only</option><option value="MT5">MT5 only</option><option value="BOTH">Both markets (same URL in both dropdowns)</option></select>
@@ -209,7 +209,7 @@
     <textarea id="transcript"></textarea><textarea id="screenOcr"></textarea>
     <button id="parseSignal"></button><button id="analyzeNow"></button><button id="clearTranscript"></button><div id="parsed"></div>
   </div>
-  <footer>QUANT PILOT Windows local-AI release · Up to 1 simultaneous full AI feed on the i3/8 GB profile. YouTube video is the primary evidence; presenter audio and visible trade logs are cross-checks. DEMO and REAL execution are routed by the selected account mode and connected broker/terminal. Confidence is extraction confidence, not a promise of profit.</footer>
+  <footer>QUANT PILOT Windows local-AI release · Up to 10 concurrent capture feeds (5 NSE + 5 MT5), with staggered shared AI review on the i3/8 GB profile. YouTube video is the primary evidence; presenter audio and visible trade logs are cross-checks. DEMO and REAL execution are routed by the selected account mode and connected broker/terminal. Confidence is extraction confidence, not a promise of profit.</footer>
 </div>
 <script src="/static/app.js?v=570"></script>
 <script src="/static/live-monitor.js?v=570"></script>

@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import tempfile
 import time
@@ -19,9 +20,12 @@ class MultiStreamApiTests(unittest.TestCase):
     def test_dashboard_catalog_settings_and_mt5_demo_queue(self):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
+            async def idle_discovery_scheduler():
+                await asyncio.Event().wait()
+
             patches = [
                 patch.object(main, "DB_PATH", temp / "quant-pilot.sqlite3"),
-                patch.object(main, "init_db", lambda: None),
+                patch("youtube_live_scheduler.discovery_scheduler_loop", new=idle_discovery_scheduler),
                 patch.object(mt5_bridge, "DB_PATH", temp / "quant-pilot.sqlite3"),
                 patch.object(multi_stream_manager, "RUNTIME_CATALOG", temp / "channels.json"),
                 patch.object(multi_stream_manager, "RUNTIME_SETTINGS", temp / "settings.json"),
@@ -38,11 +42,12 @@ class MultiStreamApiTests(unittest.TestCase):
                     self.assertEqual(catalog.json()["count"], 34)
                     self.assertEqual(catalog.json()["max_channels"], 50)
 
-                    limit = client.post("/api/multi-streams/settings", json={"active_limit": 1})
-                    self.assertEqual(limit.status_code, 200)
-                    self.assertEqual(limit.json()["active_limit"], 1)
-                    excessive = client.post("/api/multi-streams/settings", json={"active_limit": 2})
-                    self.assertEqual(excessive.status_code, 422)
+                    with patch.object(multi_stream_manager, "_resource_snapshot", return_value={"capacity": 2, "physical_cores": 2, "inference": "shared Qwen + Whisper"}):
+                        limit = client.post("/api/multi-streams/settings", json={"active_limit": 2})
+                        self.assertEqual(limit.status_code, 200)
+                        self.assertEqual(limit.json()["active_limit"], 2)
+                        excessive = client.post("/api/multi-streams/settings", json={"active_limit": 11})
+                        self.assertEqual(excessive.status_code, 422)
 
                     added = client.post("/api/multi-streams/channels", json={
                         "name": "My new shared channel", "categories": "BOTH", "url": "",
@@ -191,6 +196,61 @@ class MultiStreamApiTests(unittest.TestCase):
                 for item in reversed(patches):
                     item.stop()
 
+
+class MultiStreamConcurrentStartTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_endpoint_launches_two_workers_when_resource_ceiling_is_two(self):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+
+        class FakeProcess:
+            _next_pid = 7000
+            def __init__(self, *args, **kwargs):
+                type(self)._next_pid += 1
+                self.pid = type(self)._next_pid
+            def poll(self): return None
+
+        class FakeRequest:
+            def __init__(self, payload): self.payload = payload
+            async def json(self): return dict(self.payload)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            (temp / "catalog.json").write_text("[]", encoding="utf-8")
+            (temp / "channels.json").write_text(json.dumps({
+                "stream-alpha": {"id":"stream-alpha", "name":"Stream Alpha", "categories":["NSE_OPTIONS"], "url":"https://www.youtube.com/@alpha/live", "default_underlying":"NIFTY", "default_mt5_symbol":"XAUUSD"},
+                "stream-beta": {"id":"stream-beta", "name":"Stream Beta", "categories":["MT5"], "url":"https://www.youtube.com/@beta/live", "default_underlying":"NIFTY", "default_mt5_symbol":"XAUUSD"},
+                "stream-gamma": {"id":"stream-gamma", "name":"Stream Gamma", "categories":["MT5"], "url":"https://www.youtube.com/@gamma/live", "default_underlying":"NIFTY", "default_mt5_symbol":"BTCUSD"},
+            }), encoding="utf-8")
+            (temp / "settings.json").write_text('{"schema_version":3,"active_limit":2}', encoding="utf-8")
+            patches = [
+                patch.object(multi_stream_manager, "ROOT", temp),
+                patch.object(multi_stream_manager, "STATIC_CATALOG", temp / "catalog.json"),
+                patch.object(multi_stream_manager, "RUNTIME_CATALOG", temp / "channels.json"),
+                patch.object(multi_stream_manager, "RUNTIME_SETTINGS", temp / "settings.json"),
+                patch.object(multi_stream_manager, "_resource_snapshot", return_value={"capacity":2, "physical_cores":2, "cpu_percent":25.0, "memory_available_mb":3500}),
+                patch.object(multi_stream_manager.subprocess, "Popen", side_effect=FakeProcess),
+                patch.dict(multi_stream_manager._SESSIONS, {}, clear=True),
+                patch.dict(multi_stream_manager._PROCESSES, {}, clear=True),
+            ]
+            for patcher in patches: patcher.start()
+            try:
+                first = await multi_stream_manager.start_stream(FakeRequest({"channel_id":"stream-alpha", "market_type":"NSE_OPTIONS"}))
+                second = await multi_stream_manager.start_stream(FakeRequest({"channel_id":"stream-beta", "market_type":"MT5"}))
+                self.assertEqual(first["active_limit"], 2)
+                self.assertEqual(first["active_count"], 1)
+                self.assertEqual(second["active_count"], 2)
+                self.assertEqual(multi_stream_manager._active_count(), 2)
+                self.assertEqual(len(multi_stream_manager._SESSIONS), 2)
+                from fastapi import HTTPException
+                with self.assertRaises(HTTPException) as caught:
+                    await multi_stream_manager.start_stream(FakeRequest({"channel_id":"stream-gamma", "market_type":"MT5"}))
+                self.assertEqual(caught.exception.status_code, 429)
+                self.assertIn("Adaptive stream capacity reached", str(caught.exception.detail))
+            finally:
+                for patcher in reversed(patches): patcher.stop()
+                for log in temp.glob(".multi_stream_*.log"):
+                    log.unlink(missing_ok=True)
 
 if __name__ == "__main__":
     unittest.main()

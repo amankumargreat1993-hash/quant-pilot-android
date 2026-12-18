@@ -38,7 +38,7 @@ from execution_alerts import ensure_execution_alerts, record_execution_alert, re
 from database_safety import backup_database_before_migration, verify_database_integrity
 from stream_content_guard import normalize_content_state, market_content_confirmed, gate_decision
 from visual_stream_context import (prepare_visual_frames, normalize_visual_profile, normalize_field_evidence, missing_visual_fields, validate_signal_field_evidence, build_visual_profile_instruction, same_broadcast)
-from multi_stream_manager import router as multi_stream_router, STREAM_INTERNAL_TOKEN
+from multi_stream_manager import router as multi_stream_router, STREAM_INTERNAL_TOKEN, _active_limit as active_stream_limit, MAX_ACTIVE_STREAMS
 from mt5_stream_review import router as mt5_stream_review_router
 from mt5_bridge import (router as mt5_bridge_router, init_mt5_bridge_db, enqueue_auto_mt5_entry, enqueue_auto_mt5_action, find_mt5_position_for_stream)
 from presenter_commands import (extract_presenter_command, looks_like_presenter_command, make_segment_id, validate_presenter_command)
@@ -846,7 +846,7 @@ def health():
             "live_ai_model": ai_model if (local_mode or gemini_ready) else None,
             "local_ai_configured": local_ready, "local_ai_provider": "LOCAL" if local_mode else None,
             "screen_capture": "disabled-direct-stream-ingest-only", "phone_role": "remote_dashboard_controller",
-            "ingest_mode": "youtube_yt_dlp_ffmpeg", "max_active_streams": 1,
+            "ingest_mode": "youtube_yt_dlp_ffmpeg", "max_active_streams": MAX_ACTIVE_STREAMS, "active_stream_limit": active_stream_limit(),
             "max_risk_per_trade": MAX_RISK, "max_open_positions": MAX_OPEN}
 
 

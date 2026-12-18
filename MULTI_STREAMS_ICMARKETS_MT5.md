@@ -2,7 +2,7 @@
 
 ## Livestream discovery and lifecycle
 
-The scheduler polls the four built-in YouTube search expressions and the custom query every 15 minutes. It resolves current public livestream URLs, adds newly detected broadcasts, checks current live state every 60 seconds, marks ended streams and reconnects a saved channel to its next public live broadcast. Each detected stream is independently Start/Stop controllable. The low-resource Windows build is configured for one active full-AI worker total.
+The scheduler polls the four built-in YouTube search expressions and the custom query every 15 minutes. It resolves current public livestream URLs, adds newly detected broadcasts, checks current live state every 60 seconds, marks ended streams and reconnects a saved channel to its next public live broadcast. Each detected stream is independently Start/Stop controllable. The low-resource Windows build defaults to up to 10 capture feeds (5 NSE + 5 MT5), subject to CPU/RAM admission sharing one Qwen and one Whisper model lane; it automatically downshifts to one under resource pressure.
 
 ## Video-first, layout-aware signal extraction
 

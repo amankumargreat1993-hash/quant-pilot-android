@@ -8,11 +8,19 @@
     "FOREX GOLD BTCUSD TRADING LIVE"
   ],
   "latest_results": [],
-  "last_scan_at": "2026-12-18T03:18:01.581757+00:00",
-  "next_scan_at": "2026-12-18T03:33:01.581757+00:00",
+  "last_scan_at": "2026-12-18T05:57:47.066357+00:00",
+  "next_scan_at": "2026-12-18T06:12:47.066357+00:00",
   "active_auto_stream": null,
   "suppressed_video_ids": [],
   "last_scan_errors": [
+    {
+      "query": "NIFTY BANKNIFTY OPTION BUYING LIVE",
+      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
+    },
+    {
+      "query": "NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE",
+      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
+    },
     {
       "query": "GOLD BTCUSD TRADING LIVE",
       "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
@@ -23,7 +31,7 @@
     }
   ],
   "custom_query": "",
-  "last_scan_started_at": "2026-12-18T03:14:04.829011+00:00",
+  "last_scan_started_at": "2026-12-18T05:55:46.842167+00:00",
   "last_scan_status": "ERROR",
   "query_results_count": 0,
   "active_limit": 1,
@@ -34,5 +42,16 @@
       "ended_at": "2026-12-18T03:06:43.846418+00:00",
       "reason": "YouTube metadata confirmed that the current public livestream has ended or is no longer available."
     }
-  ]
+  ],
+  "active_auto_streams": [],
+  "resource_profile": {
+    "physical_cores": 2,
+    "logical_cpus": 4,
+    "memory_total_mb": 8100,
+    "memory_available_mb": 1162,
+    "cpu_percent": null,
+    "capacity": 1,
+    "inference": "shared Qwen vision lane + shared Whisper audio lane"
+  },
+  "active_count": 0
 }

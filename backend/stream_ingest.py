@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -31,7 +32,7 @@ from presenter_commands import make_segment_id
 from youtube_channels import normalize_youtube_target, resolve_channel_name
 
 LOG = logging.getLogger("quant_pilot.stream_ingest")
-FORMAT = "bv*[height<=720]+ba/b[height<=720]/b"
+FORMAT = "bv*[height>=480][height<=720]+ba/b[height>=480][height<=720]"
 AUDIO_RATE = 16_000
 AUDIO_CHANNELS = 1
 AUDIO_BYTES_PER_SAMPLE = 2
@@ -67,6 +68,52 @@ def pop_mjpeg_frame(buffer: bytearray) -> bytes | None:
 
 def source_asset_matches(source_asset: str, underlying: str) -> bool:
     return source_asset.strip().upper() == underlying.strip().upper()
+
+
+def review_eligible_session(item: dict[str, Any]) -> bool:
+    """Keep every live worker in the shared inference schedule, even during reconnect/error labels."""
+    status = str(item.get("status") or "").upper()
+    return bool(item.get("pid_alive")) and status not in {"STOPPED", "ENDED"}
+
+
+def next_shared_review_delay(active_stream_ids: list[str], stream_id: str, now_monotonic: float,
+                             slot_seconds: float) -> tuple[float, int, int]:
+    """Return a stable non-overlapping review slot in the shared local-model lane."""
+    # Preserve the manager's start-time ordering. Sorting by channel name/ID can
+    # reshuffle slots when a new feed starts and make two workers collide.
+    ids = list(dict.fromkeys(str(value) for value in active_stream_ids if value))
+    if stream_id not in ids:
+        ids.append(stream_id)
+    count = max(1, len(ids))
+    slot = ids.index(stream_id)
+    spacing = max(10.0, min(240.0, float(slot_seconds)))
+    period = spacing * count
+    phase = float(now_monotonic) % period
+    target = spacing * slot
+    delay = (target - phase) % period
+    if delay < 1.0:
+        delay = period
+    return round(delay, 3), count, slot
+
+
+def adaptive_review_spacing(base_seconds: float, average_vision_seconds: float = 0.0,
+                            cpu_percent: float | None = None,
+                            free_ram_mb: float | None = None) -> float:
+    """Bound shared Qwen review cadence to measured inference and host pressure."""
+    spacing = max(10.0, float(base_seconds), min(180.0, max(0.0, float(average_vision_seconds)) * 1.25 + 8.0))
+    try:
+        if cpu_percent is not None and float(cpu_percent) >= 75.0:
+            spacing *= 1.25
+        if cpu_percent is not None and float(cpu_percent) >= 88.0:
+            spacing *= 1.35
+    except (TypeError, ValueError):
+        pass
+    try:
+        if free_ram_mb is not None and float(free_ram_mb) < 1800:
+            spacing *= 1.25
+    except (TypeError, ValueError):
+        pass
+    return round(min(240.0, spacing), 3)
 
 
 def build_transcript_identity(session_id: str, sequence: int, received_at_ms: int, text: str) -> dict[str, Any]:
@@ -197,6 +244,7 @@ class StreamIngest:
         self.last_status_log_at = 0.0
         self.status = "Preparing direct livestream ingest"
         self.current_broadcast_id = ""
+        self.last_visual_review_at = 0.0
 
     def request_stop(self) -> None:
         self.stop_event.set()
@@ -293,7 +341,13 @@ class StreamIngest:
             video_info = info if info.get("vcodec") not in (None, "none") else None
             audio_info = info if info.get("acodec") not in (None, "none") else None
         if not video_info or not audio_info or not video_info.get("url") or not audio_info.get("url"):
-            raise RuntimeError("yt-dlp did not find both a video and audio stream for this livestream.")
+            raise RuntimeError("yt-dlp did not find both video and audio at 480p or higher. QUANT PILOT will not downgrade below 480p.")
+        try:
+            video_height = int(video_info.get("height") or info.get("height") or 0)
+        except (TypeError, ValueError):
+            video_height = 0
+        if video_height < 480:
+            raise RuntimeError(f"Selected YouTube video is below 480p or its resolution could not be verified ({video_height or 'unknown'}). Choose a stream with a verified 480p+ video track.")
 
         live_status = str(info.get("live_status") or "").lower()
         is_live = bool(info.get("is_live")) if "is_live" in info else (live_status == "is_live" if live_status else None)
@@ -312,8 +366,12 @@ class StreamIngest:
             video_id=str(info.get("id") or "")[:128],
         )
 
-    def ffmpeg_base(self, stream: StreamFormat) -> list[str]:
-        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-rw_timeout", "20000000"]
+    def ffmpeg_base(self, stream: StreamFormat, *, keyframes_only: bool = False) -> list[str]:
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1", "-rw_timeout", "20000000"]
+        if keyframes_only:
+            # Decode only intra/key frames for the low-power multi-feed preview lane.
+            # The speech track remains continuous and is handled separately.
+            args.extend(["-skip_frame", "nokey"])
         header_text = ffmpeg_headers(stream.headers)
         if header_text:
             args.extend(["-headers", header_text])
@@ -327,7 +385,7 @@ class StreamIngest:
             f"fps={self.args.fps},"
             f"scale=w='min({max_side},iw)':h='min({max_side},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
         )
-        video_cmd = self.ffmpeg_base(formats.video) + [
+        video_cmd = self.ffmpeg_base(formats.video, keyframes_only=True) + [
             "-an", "-vf", vf, "-q:v", str(qscale), "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
         ]
         audio_cmd = self.ffmpeg_base(formats.audio) + [
@@ -647,15 +705,71 @@ class StreamIngest:
             except asyncio.TimeoutError:
                 pass
 
+    async def _next_shared_review_slot(self) -> tuple[float, int, int, float]:
+        """Use a round-robin slot and measured Qwen latency across all active feeds."""
+        active_ids = [self.session_id]
+        payload: dict[str, Any] = {}
+        try:
+            response = await self.http.get(self.api_base + "/api/multi-streams/status", timeout=2.5)
+            response.raise_for_status()
+            payload = response.json()
+            active_sessions = [
+                item for item in payload.get("streams", [])
+                if item.get("stream_id") and review_eligible_session(item)
+            ]
+            # started_at is a UTC ISO timestamp; it gives each worker a stable
+            # slot even when a new channel is inserted alphabetically ahead of it.
+            active_sessions.sort(key=lambda item: (str(item.get("started_at") or ""), str(item.get("stream_id") or "")))
+            active_ids = [str(item.get("stream_id")) for item in active_sessions] or [self.session_id]
+        except Exception:
+            active_ids = [self.session_id]
+        average_vision_seconds = 0.0
+        try:
+            response = await self.http.get(self.api_base + "/api/local-ai/status", timeout=2.5)
+            if response.is_success:
+                metrics = (response.json().get("vision_metrics") or {})
+                average_vision_seconds = float(metrics.get("average_processing_seconds") or 0.0)
+        except Exception:
+            pass
+        # Allow measured Qwen duration plus headroom before assigning the next
+        # feed's turn. Under CPU/RAM pressure, widen review slots rather than
+        # launching simultaneous model calls or accumulating stale review jobs.
+        profile = payload.get("resource_profile") if isinstance(payload, dict) else {}
+        profile = profile if isinstance(profile, dict) else {}
+        spacing = adaptive_review_spacing(
+            float(self.args.review_seconds), average_vision_seconds,
+            profile.get("cpu_percent"), profile.get("memory_available_mb"),
+        )
+        delay, active_count, slot = next_shared_review_delay(
+            active_ids, self.session_id, time.monotonic(), spacing
+        )
+        # Let the first feed in a fresh group perform its first review promptly.
+        # Subsequent feeds receive distinct scheduled slots; later reviews use
+        # the normal round-robin phase and measured latency.
+        if not self.last_visual_review_at and slot == 0:
+            delay = min(delay, 0.25)
+        return delay, active_count, slot, spacing
+
     async def review_loop(self) -> None:
+        # Every feed captures concurrently, but vision requests take stable, measured
+        # round-robin slots on the one shared Qwen model lane.
         while not self.stop_event.is_set():
+            delay, active_count, slot, spacing = await self._next_shared_review_slot()
+            LOG.debug("Shared Qwen slot: feed=%s slot=%s/%s spacing=%.1fs next=%.1fs",
+                      self.session_id, slot + 1, active_count, spacing, delay)
             try:
-                await asyncio.wait_for(self.stop_event.wait(), timeout=self.args.review_seconds)
+                await asyncio.wait_for(self.stop_event.wait(), timeout=delay)
                 break
             except asyncio.TimeoutError:
                 pass
             jpeg = self.latest_frame
-            if jpeg is None or time.monotonic() - self.latest_frame_at > 3.5:
+            if jpeg is None or time.monotonic() - self.latest_frame_at > 15.0:
+                # FFmpeg can take a few seconds to publish its first complete JPEG.
+                # Back off instead of spinning through the shared scheduler/API every 250 ms.
+                try:
+                    await asyncio.wait_for(self.stop_event.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
                 continue
             now_ms = int(time.time() * 1000)
             evidence_frames = []
@@ -670,6 +784,10 @@ class StreamIngest:
                         "image_data_url": frame_url,
                     })
             if not evidence_frames:
+                try:
+                    await asyncio.wait_for(self.stop_event.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
                 continue
             latest_data_url = evidence_frames[-1]["image_data_url"]
             # Vision pass is deliberately transcript-free. The independently
@@ -702,6 +820,7 @@ class StreamIngest:
                     "visual_profile_context": visual_profile_context,
                 }
                 review_endpoint = "/api/analyze-stream"
+            self.last_visual_review_at = time.monotonic()
             try:
                 response = await self.http.post(self.api_base + review_endpoint, json=body, timeout=55)
                 response.raise_for_status()
@@ -847,9 +966,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--source-asset", default="XAUUSD", help="Actual asset shown by the livestream, e.g. XAUUSD")
     parser.add_argument("--underlying", choices=("NIFTY", "BANKNIFTY"), default="NIFTY",
                         help="App's supported options underlying; must match the actual stream asset for signal review")
-    parser.add_argument("--fps", type=float, default=2.0, help="JPEG dashboard frames per second (0.5–5; default 2)")
+    parser.add_argument("--fps", type=float, default=0.25, help="JPEG dashboard frame sampling rate (0.25–5; low-resource default 0.25)")
     parser.add_argument("--gemini-fps", type=float, default=1.0, help="Legacy compatibility option; local vision reviews use the shared backend scheduler")
-    parser.add_argument("--max-side", type=int, default=1280, help="Maximum JPEG dimension in pixels (960–1920)")
+    parser.add_argument("--max-side", type=int, default=854, help="Maximum JPEG dimension in pixels; keep 854 or higher for 480p landscape output (854–1920)")
     parser.add_argument("--jpeg-quality", type=int, default=85, help="JPEG quality 60–95 (default 85)")
     parser.add_argument("--review-seconds", type=int, default=8, help="Structured reviewer interval in seconds (default 8)")
     parser.add_argument("--market-type", choices=("NSE_OPTIONS", "MT5"), default="NSE_OPTIONS")
@@ -857,12 +976,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--stream-id", default="", help="Stable isolated dashboard session ID; used by multi-stream manager")
     parser.add_argument("--channel-name", default="", help="Human-readable channel label")
     args = parser.parse_args()
-    if not 0.5 <= args.fps <= 5.0:
-        parser.error("--fps must be between 0.5 and 5")
+    if not 0.25 <= args.fps <= 5.0:
+        parser.error("--fps must be between 0.25 and 5")
     if not 0.5 <= args.gemini_fps <= 1.0:
         parser.error("--gemini-fps must be between 0.5 and 1")
-    if not 960 <= args.max_side <= 1920:
-        parser.error("--max-side must be between 960 and 1920")
+    if not 854 <= args.max_side <= 1920:
+        parser.error("--max-side must be between 854 and 1920 to preserve 480p landscape output")
     if not 60 <= args.jpeg_quality <= 95:
         parser.error("--jpeg-quality must be between 60 and 95")
     if not 5 <= args.review_seconds <= 60:

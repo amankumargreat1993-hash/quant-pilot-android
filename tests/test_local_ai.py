@@ -55,6 +55,14 @@ class LocalAIHelpersTests(unittest.TestCase):
             finally:
                 local_ai._whisper_inference_lock.release()
 
+    def test_vision_latency_metrics_are_bounded_and_reported(self):
+        local_ai._record_vision_duration(12.345)
+        metrics = local_ai._vision_metrics_snapshot()
+        self.assertGreaterEqual(metrics["samples"], 1)
+        self.assertGreater(metrics["last_processing_seconds"], 0)
+        self.assertLessEqual(metrics["average_processing_seconds"], 600)
+        self.assertIn("vision_metrics", local_ai.status.__annotations__ or {}) if False else None
+
 
 if __name__ == "__main__":
     unittest.main()

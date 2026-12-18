@@ -67,6 +67,46 @@ class YouTubeAutoSchedulerTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     scheduler.set_custom_query("x")
 
+    async def test_scan_runs_search_queries_two_at_a_time_and_preserves_error_detail(self):
+        import asyncio
+        active = 0
+        maximum = 0
+        async def fake_search(query, max_results=10):
+            nonlocal active, maximum
+            active += 1
+            maximum = max(maximum, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            if query == scheduler.PRESET_QUERIES[1][0]:
+                raise RuntimeError("YouTube temporarily returned HTTP 429")
+            return []
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(scheduler, "STATE_FILE", Path(temp) / "discovery.json"), \
+                 patch.object(scheduler, "search_live_streams", new=fake_search):
+                state = await scheduler.scan_once()
+        self.assertEqual(maximum, 2)
+        self.assertEqual(len(state["last_scan_errors"]), 1)
+        self.assertEqual(state["last_scan_errors"][0]["query"], scheduler.PRESET_QUERIES[1][0])
+        self.assertIn("HTTP 429", state["last_scan_errors"][0]["error"])
+
+    async def test_existing_discovered_channel_merges_market_category(self):
+        import threading
+        class Manager:
+            MAX_CHANNELS = 50
+            saved = []
+            _LOCK = threading.RLock()
+            @classmethod
+            def _all_channels(cls):
+                return [{"id":"known-channel", "name":"Known", "categories":["NSE_OPTIONS"],
+                         "url":"https://www.youtube.com/@known", "default_underlying":"NIFTY"}]
+            @classmethod
+            def _save_override(cls, channel): cls.saved.append(channel)
+        Manager.saved = []
+        candidate = {"channel_url":"https://www.youtube.com/@known", "market_type":"MT5",
+                     "channel_name":"Known", "title":"GOLD live", "search_query":"gold"}
+        self.assertEqual(scheduler._save_discovered_channel(Manager, candidate), "known-channel")
+        self.assertEqual(Manager.saved[0]["categories"], ["NSE_OPTIONS", "MT5"])
+
     async def test_full_metadata_is_live_gate(self):
         live = FakeProc({"is_live": True, "live_status": "is_live", "availability": "public"})
         with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=live)):
@@ -135,6 +175,90 @@ class YouTubeAutoSchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Manager.payload["auto_discovery_channel_url"], candidate["channel_url"])
         self.assertTrue(Manager.payload["auto_discovery"])
         self.assertEqual(Manager._SESSIONS["channel-nse_options"]["url"], candidate["video_url"])
+
+    async def test_auto_discovery_fills_two_slots_from_distinct_live_channels(self):
+        import threading
+        class FakeRequest:
+            def __init__(self, payload): self.payload = payload
+            async def json(self): return self.payload
+        class Manager:
+            _LOCK = threading.RLock()
+            _SESSIONS = {}
+            starts = []
+            @staticmethod
+            def _active_count(): return len([x for x in Manager._SESSIONS.values() if x.get("status") not in {"STOPPED", "ERROR"}])
+            @staticmethod
+            def _active_limit(): return 2
+            @classmethod
+            async def start_stream(cls, request):
+                payload = await request.json(); cls.starts.append(payload)
+                sid = payload["channel_id"] + "-" + ("mt5" if payload["market_type"] == "MT5" else "nse_options")
+                cls._SESSIONS[sid] = {"auto_discovery": True, "status": "STARTING", "url": payload["url"], "channel_name": payload["channel_id"]}
+                return {"stream": {"stream_id": sid, "status": "STARTING"}}
+        Manager.starts = []
+        Manager._SESSIONS = {}
+        candidates = [
+            {"video_id":"video-a", "video_url":"https://www.youtube.com/watch?v=video-a", "channel_url":"https://www.youtube.com/@a", "channel_id":"channel-a", "channel_name":"A", "market_type":"NSE_OPTIONS", "underlying":"NIFTY", "search_query":"nifty"},
+            {"video_id":"video-b", "video_url":"https://www.youtube.com/watch?v=video-b", "channel_url":"https://www.youtube.com/@b", "channel_id":"channel-b", "channel_name":"B", "market_type":"MT5", "mt5_symbol":"XAUUSD", "search_query":"gold"},
+            {"video_id":"video-c", "video_url":"https://www.youtube.com/watch?v=video-c", "channel_url":"https://www.youtube.com/@c", "channel_id":"channel-c", "channel_name":"C", "market_type":"MT5", "mt5_symbol":"BTCUSD", "search_query":"btc"},
+        ]
+        state = {"latest_results": candidates, "suppressed_video_ids": [], "active_auto_streams": []}
+        with patch.object(scheduler, "_check_live", new=AsyncMock(return_value=True)):
+            self.assertTrue(await scheduler._start_first_auto_candidate(Manager, state))
+        self.assertEqual(len(Manager.starts), 2)
+        self.assertEqual(len(state["active_auto_streams"]), 2)
+        self.assertEqual(Manager._active_count(), 2)
+
+    async def test_auto_discovery_does_not_duplicate_video_from_error_labelled_live_worker(self):
+        import threading
+        class FakeRequest:
+            def __init__(self, payload): self.payload = payload
+            async def json(self): return self.payload
+        class Manager:
+            _LOCK = threading.RLock()
+            _SESSIONS = {"old-channel-nse_options": {"status":"ERROR", "alive":True, "auto_discovery_video_id":"duplicate-video"}}
+            starts = []
+            @staticmethod
+            def _active_count(): return 1
+            @staticmethod
+            def _active_limit(): return 2
+            @staticmethod
+            def _instance_is_alive(item): return bool(item.get("alive"))
+            @classmethod
+            async def start_stream(cls, request):
+                cls.starts.append(await request.json())
+                return {"stream":{"stream_id":"new-channel-nse_options","status":"STARTING"}}
+        candidate = {"video_id":"duplicate-video", "video_url":"https://www.youtube.com/watch?v=duplicate-video",
+                     "channel_url":"https://www.youtube.com/@new", "channel_id":"new-channel",
+                     "channel_name":"New", "market_type":"NSE_OPTIONS", "underlying":"NIFTY"}
+        state = {"latest_results":[candidate], "suppressed_video_ids":[]}
+        with patch.object(scheduler, "_check_live", new=AsyncMock(return_value=True)):
+            self.assertFalse(await scheduler._start_first_auto_candidate(Manager, state))
+        self.assertEqual(Manager.starts, [])
+
+    async def test_auto_discovery_never_starts_more_than_available_dynamic_capacity(self):
+        import threading
+        class FakeRequest:
+            def __init__(self, payload): self.payload = payload
+            async def json(self): return self.payload
+        class Manager:
+            _LOCK = threading.RLock(); _SESSIONS = {}; starts = []
+            @staticmethod
+            def _active_count(): return len(Manager._SESSIONS)
+            @staticmethod
+            def _active_limit(): return 1
+            @classmethod
+            async def start_stream(cls, request):
+                payload = await request.json(); cls.starts.append(payload)
+                sid = payload["channel_id"] + "-nse_options"
+                cls._SESSIONS[sid] = {"auto_discovery": True, "status": "STARTING"}
+                return {"stream": {"stream_id": sid, "status": "STARTING"}}
+        Manager._SESSIONS = {}; Manager.starts = []
+        candidates = [{"video_id":f"video-{n}", "video_url":f"https://www.youtube.com/watch?v=video-{n}", "channel_id":f"channel-{n}", "channel_name":str(n), "market_type":"NSE_OPTIONS", "underlying":"NIFTY"} for n in range(3)]
+        state = {"latest_results": candidates, "suppressed_video_ids": []}
+        with patch.object(scheduler, "_check_live", new=AsyncMock(return_value=True)):
+            self.assertTrue(await scheduler._start_first_auto_candidate(Manager, state))
+        self.assertEqual(len(Manager.starts), 1)
 
     async def test_active_feed_checks_exact_video_not_channel_live_page(self):
         import threading

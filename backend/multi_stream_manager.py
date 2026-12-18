@@ -1,7 +1,9 @@
 """Bounded multi-livestream manager with isolated per-channel state.
 
-Supports 50 saved YouTube channels and one active worker session maximum on the low-resource Windows profile.
-The default and maximum active limit are both 1; this cap protects CPU and RAM.
+Supports 50 saved channels and multiple concurrent ingest sessions. One shared Qwen
+vision lane and one shared Whisper lane time-slice inference across active streams.
+A hardware-aware scheduler adjusts the concurrent worker ceiling using physical cores,
+available RAM and current CPU pressure.
 """
 from __future__ import annotations
 
@@ -29,7 +31,10 @@ RUNTIME_CATALOG = ROOT / ".multi_stream_channels.json"
 RUNTIME_SETTINGS = ROOT / ".multi_stream_settings.json"
 TOKEN_FILE = ROOT / ".multi_stream_secret"
 MAX_CHANNELS = 50
-MAX_ACTIVE_STREAMS = 1
+MAX_ACTIVE_STREAMS = 10
+MAX_ACTIVE_PER_MARKET = 5
+DEFAULT_ACTIVE_STREAMS = 10
+SETTINGS_SCHEMA_VERSION = 3
 ALLOWED_CATEGORIES = {"NSE_OPTIONS", "MT5"}
 YOUTUBE_HOSTS = {
     "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
@@ -42,6 +47,8 @@ router = APIRouter(prefix="/api/multi-streams", tags=["multi-streams"])
 _LOCK = threading.RLock()
 _SESSIONS: dict[str, dict[str, Any]] = {}
 _PROCESSES: dict[str, subprocess.Popen[Any]] = {}
+_PID_OWNERSHIP_CACHE: dict[int, tuple[bool, float]] = {}
+_PID_OWNERSHIP_LOCK = threading.Lock()
 
 
 def _read_json(path: Path, fallback: Any) -> Any:
@@ -204,47 +211,210 @@ def _pid_alive(pid: int | None) -> bool:
         return False
 
 
-def _is_ingest_pid(pid: int) -> bool:
-    # Confirm a PID belongs to our stream worker before terminating it.
-    if os.name == "nt":
+def _instance_is_alive(item: dict[str, Any]) -> bool:
+    """Check the exact owned worker process, not a stale/reused PID or status label."""
+    proc = item.get("process")
+    if proc is not None:
         try:
-            command = (
-                '$p = Get-CimInstance Win32_Process -Filter "ProcessId = ' + str(int(pid)) + '"; '
-                'if ($p) { $p.CommandLine }'
-            )
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                capture_output=True, text=True, timeout=4, check=False,
-            )
-            return "stream_ingest.py" in (result.stdout or "")
+            return proc.poll() is None
         except Exception:
             return False
     try:
-        raw = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-        return "stream_ingest.py" in raw
-    except OSError:
+        pid = int(item.get("pid") or 0)
+    except (TypeError, ValueError):
         return False
+    return bool(pid and _pid_alive(pid) and _is_ingest_pid(pid))
 
 
-def _active_limit() -> int:
+def _is_ingest_pid(pid: int) -> bool:
+    """Confirm PID ownership with a short cache; never trust a reused PID."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 1:
+        return False
+    now = time.monotonic()
+    with _PID_OWNERSHIP_LOCK:
+        cached = _PID_OWNERSHIP_CACHE.get(pid)
+        if cached and now - cached[1] < 4.0:
+            return cached[0]
+
+    owned = False
+    try:
+        import psutil
+        command_line = " ".join(psutil.Process(pid).cmdline())
+        owned = ("stream_ingest.py" in command_line.casefold()
+                 and str(ROOT).casefold() in command_line.casefold())
+    except Exception:
+        if os.name == "nt":
+            try:
+                command = (
+                    '$p = Get-CimInstance Win32_Process -Filter "ProcessId = ' + str(pid) + '"; '
+                    'if ($p) { $p.CommandLine }'
+                )
+                result = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                    capture_output=True, text=True, timeout=4, check=False,
+                )
+                command_line = result.stdout or ""
+                owned = (result.returncode == 0 and "stream_ingest.py" in command_line.casefold()
+                         and str(ROOT).casefold() in command_line.casefold())
+            except Exception:
+                owned = False
+        else:
+            try:
+                command_line = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+                owned = ("stream_ingest.py" in command_line.casefold()
+                         and str(ROOT).casefold() in command_line.casefold())
+            except OSError:
+                owned = False
+    with _PID_OWNERSHIP_LOCK:
+        if len(_PID_OWNERSHIP_CACHE) > 512:
+            expired = [key for key, value in _PID_OWNERSHIP_CACHE.items() if now - value[1] >= 4.0]
+            for key in expired:
+                _PID_OWNERSHIP_CACHE.pop(key, None)
+        _PID_OWNERSHIP_CACHE[pid] = (owned, now)
+    return owned
+
+
+def _resource_snapshot() -> dict[str, Any]:
+    """Conservative runtime capacity for shared-model concurrent streams."""
+    total_bytes = available_bytes = 0
+    try:
+        if os.name == "nt":
+            import ctypes
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            status = _MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                total_bytes, available_bytes = int(status.ullTotalPhys), int(status.ullAvailPhys)
+        elif Path("/proc/meminfo").is_file():
+            values = {}
+            for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].rstrip(":") in {"MemTotal", "MemAvailable"}:
+                    values[parts[0].rstrip(":")] = int(parts[1]) * 1024
+            total_bytes = values.get("MemTotal", 0)
+            available_bytes = values.get("MemAvailable", 0)
+    except Exception:
+        total_bytes = available_bytes = 0
+
+    try:
+        physical_cores = int(os.getenv("QP_PHYSICAL_CPU_CORES", "0"))
+    except ValueError:
+        physical_cores = 0
+    if physical_cores <= 0:
+        logical = max(1, int(os.cpu_count() or 2))
+        physical_cores = max(1, (logical + 1) // 2)
+
+    cpu_percent = None
+    try:
+        import psutil  # optional; memory/CPU fallback remains dependency-free
+        cpu_percent = float(psutil.cpu_percent(interval=None))
+    except Exception:
+        pass
+
+    # Feed workers are lightweight/keyframe-sampled capture processes; CPU core
+    # count is descriptive, not a hard concurrency multiplier. The shared Qwen
+    # and Whisper services remain single-flight. Reduce *new admission* as the
+    # host becomes pressured; already-running streams are not killed abruptly.
+    capacity = MAX_ACTIVE_STREAMS
+    if total_bytes and total_bytes < 6 * 1024**3:
+        capacity = min(capacity, 6)
+    if available_bytes and available_bytes < 1_800 * 1024**2:
+        capacity = min(capacity, 5)
+    if available_bytes and available_bytes < 1_100 * 1024**2:
+        capacity = min(capacity, 3)
+    if available_bytes and available_bytes < 700 * 1024**2:
+        capacity = 1
+    if cpu_percent is not None and cpu_percent >= 97.0:
+        capacity = min(capacity, 2)
+    elif cpu_percent is not None and cpu_percent >= 90.0:
+        capacity = min(capacity, 5)
+    return {
+        "physical_cores": physical_cores,
+        "logical_cpus": int(os.cpu_count() or 1),
+        "memory_total_mb": round(total_bytes / 1024**2) if total_bytes else None,
+        "memory_available_mb": round(available_bytes / 1024**2) if available_bytes else None,
+        "cpu_percent": round(cpu_percent, 1) if cpu_percent is not None else None,
+        "capacity": max(1, min(MAX_ACTIVE_STREAMS, capacity)),
+        "inference": "shared Qwen vision lane + shared Whisper audio lane",
+    }
+
+
+def _hardware_stream_ceiling(resource: dict[str, Any] | None = None) -> int:
+    profile = resource if isinstance(resource, dict) else _resource_snapshot()
+    return max(1, int(profile.get("capacity") or 1))
+
+
+def _active_limit(resource: dict[str, Any] | None = None) -> int:
     saved = _read_json(RUNTIME_SETTINGS, {})
     try:
-        value = int(saved.get("active_limit", os.getenv("QP_MAX_ACTIVE_STREAMS", "4"))) if isinstance(saved, dict) else int(os.getenv("QP_MAX_ACTIVE_STREAMS", "4"))
+        if isinstance(saved, dict) and int(saved.get("schema_version", 0) or 0) < SETTINGS_SCHEMA_VERSION:
+            # Migrate older one-/two-feed settings to the agreed 10-feed ceiling.
+            # A user can reduce the limit again in the dashboard after migration.
+            configured = int(os.getenv("QP_MAX_ACTIVE_STREAMS", str(DEFAULT_ACTIVE_STREAMS)))
+            configured = max(1, min(MAX_ACTIVE_STREAMS, configured))
+            _write_json(RUNTIME_SETTINGS, {"schema_version": SETTINGS_SCHEMA_VERSION, "active_limit": configured})
+        else:
+            configured = int(saved.get("active_limit", os.getenv("QP_MAX_ACTIVE_STREAMS", str(DEFAULT_ACTIVE_STREAMS)))) if isinstance(saved, dict) else int(os.getenv("QP_MAX_ACTIVE_STREAMS", str(DEFAULT_ACTIVE_STREAMS)))
     except (TypeError, ValueError):
-        value = 4
-    return max(1, min(MAX_ACTIVE_STREAMS, value))
+        configured = DEFAULT_ACTIVE_STREAMS
+    configured = max(1, min(MAX_ACTIVE_STREAMS, configured))
+    return max(1, min(configured, _hardware_stream_ceiling(resource)))
 
 
-def _active_count() -> int:
+def _active_count(market_type: str | None = None) -> int:
+    """Count live owned workers, optionally restricted to NSE_OPTIONS or MT5."""
+    market_filter = str(market_type or "").strip().upper() or None
+    if market_filter and market_filter not in ALLOWED_CATEGORIES:
+        return 0
     count = 0
     now = time.time()
     for item in _SESSIONS.values():
+        if market_filter and str(item.get("market_type") or "").upper() != market_filter:
+            continue
         proc = item.get("process")
-        if proc is not None and proc.poll() is None:
-            count += 1
-        elif item.get("pid") and _pid_alive(int(item["pid"])) and now - float(item.get("heartbeat_at") or 0) <= 20:
-            count += 1
+        if proc is not None:
+            try:
+                count += int(proc.poll() is None)
+            except Exception:
+                continue
+        else:
+            try:
+                pid = int(item.get("pid") or 0)
+            except (TypeError, ValueError):
+                continue
+            if (pid and _pid_alive(pid) and _is_ingest_pid(pid)
+                    and now - float(item.get("heartbeat_at") or 0) <= 30):
+                count += 1
     return count
+
+
+def _worker_log_tail(item: dict[str, Any], max_chars: int = 1800) -> str:
+    """Return a bounded, redacted tail for a failed stream worker."""
+    name = str(item.get("log_file") or "")
+    if not name or Path(name).name != name or not name.startswith(".multi_stream_"):
+        return ""
+    try:
+        raw = (ROOT / name).read_bytes()[-12_000:]
+    except OSError:
+        return ""
+    text = raw.decode("utf-8", "replace")
+    if STREAM_INTERNAL_TOKEN:
+        text = text.replace(STREAM_INTERNAL_TOKEN, "[REDACTED]")
+    text = re.sub(r"(?i)(authorization|cookie|(?:api[_-]?key)|secret|token)(\s*[=:]\s*)[^\s,;]+", r"\1\2[REDACTED]", text)
+    text = re.sub(r"(?i)([?&](?:token|key|signature|sig)=)[^&\s]+", r"\1[REDACTED]", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()][-12:]
+    return "\n".join(lines)[-max_chars:]
 
 
 def _session_status(item: dict[str, Any]) -> dict[str, Any]:
@@ -255,15 +425,28 @@ def _session_status(item: dict[str, Any]) -> dict[str, Any]:
             item["status"] = "ERROR" if code else "STOPPED"
             item["exit_code"] = code
             item["ai_connected"] = False
+        if code not in (None, 0) and item.get("status") == "ERROR":
+            tail = _worker_log_tail(item)
+            if tail:
+                item["worker_log_tail"] = tail
+                if not item.get("last_error"):
+                    item["last_error"] = tail.splitlines()[-1][:300]
+            elif not item.get("last_error"):
+                item["last_error"] = f"Stream worker exited with code {code}; no diagnostic log was written."
     now = time.time()
     heartbeat_at = float(item.get("heartbeat_at") or 0)
     frame_at = float(item.get("frame_at") or 0)
     heartbeat_age = round(max(0.0, now - heartbeat_at), 1) if heartbeat_at else None
     frame_age = round(max(0.0, now - frame_at), 1) if frame_at else None
     pid = item.get("pid")
-    if proc is None and pid and not _pid_alive(int(pid)) and item.get("status") not in {"STOPPED", "ERROR"} and heartbeat_age is not None and heartbeat_age > 20:
-        item["status"] = "ERROR"
-        item["last_error"] = "Worker process is no longer running."
+    if proc is None and pid:
+        try:
+            owned_alive = _pid_alive(int(pid)) and _is_ingest_pid(int(pid))
+        except (TypeError, ValueError):
+            owned_alive = False
+        if not owned_alive and item.get("status") not in {"STOPPED", "ERROR"} and (heartbeat_age is None or heartbeat_age > 5):
+            item["status"] = "ERROR"
+            item["last_error"] = "Worker process is no longer running or its PID is no longer owned by QUANT PILOT."
     elif item.get("status") == "LIVE" and heartbeat_age is not None and heartbeat_age > 15:
         item["status"] = "RECONNECTING"
     result = {key: value for key, value in item.items() if key not in {"process", "frame", "frame_at", "heartbeat_at"}}
@@ -271,7 +454,11 @@ def _session_status(item: dict[str, Any]) -> dict[str, Any]:
     result["frame_sequence"] = int(item.get("frame_sequence") or 0)
     result["frame_age_seconds"] = frame_age
     result["heartbeat_age_seconds"] = heartbeat_age
-    result["pid_alive"] = bool(proc is not None and proc.poll() is None or (pid and _pid_alive(int(pid))))
+    result["pid_alive"] = _instance_is_alive(item)
+    if item.get("status") == "ERROR" and not result.get("worker_log_tail"):
+        tail = _worker_log_tail(item)
+        if tail:
+            result["worker_log_tail"] = tail
     result["status"] = item.get("status") or "STARTING"
     return result
 
@@ -312,7 +499,8 @@ def youtube_discovery_status():
     state = get_discovery_state()
     state["catalog_count"] = len(_all_channels())
     state["active_count"] = _active_count()
-    state["active_limit"] = 1
+    state["active_limit"] = _active_limit()
+    state["resource_profile"] = _resource_snapshot()
     return state
 
 
@@ -348,13 +536,15 @@ async def search_live_endpoint(request: Request):
         raise HTTPException(400, "Expected a JSON object with a search query.")
     query = str(body.get("query") or "").strip()
     try:
-        results = await search_live_streams(query, body.get("limit", 10))
+        results = await search_live_streams(query, body.get("limit", 5))
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     except RuntimeError as exc:
         raise HTTPException(502, str(exc))
+    fallback_used = bool(results and "no current live result reached 500 viewers" in str(results[0].get("selection_reason") or ""))
     return {"ok": True, "query": " ".join(query.split()), "count": len(results),
-            "results": results, "live_only": True}
+            "results": results, "live_only": True, "minimum_live_viewers": 500,
+            "fallback_used": fallback_used, "fallback_limit": 5}
 
 @router.get("/catalog")
 def get_catalog():
@@ -390,7 +580,7 @@ def delete_channel(channel_id: str):
     if not CHANNEL_ID_RE.fullmatch(channel_id):
         raise HTTPException(422, "Invalid channel ID.")
     with _LOCK:
-        if any(item.get("channel_id") == channel_id and item.get("status") not in {"STOPPED", "ERROR"} for item in _SESSIONS.values()):
+        if any(item.get("channel_id") == channel_id and _instance_is_alive(item) for item in _SESSIONS.values()):
             raise HTTPException(409, "Stop this channel's active stream before removing it.")
         if not _channel_by_id(channel_id):
             raise HTTPException(404, "Channel not found.")
@@ -411,15 +601,15 @@ async def set_settings(request: Request):
         body = await request.json()
         limit = int(body.get("active_limit"))
     except Exception:
-        raise HTTPException(422, "This PC supports exactly one active feed worker.")
+        raise HTTPException(422, f"active_limit must be between 1 and {MAX_ACTIVE_STREAMS}.")
     if not 1 <= limit <= MAX_ACTIVE_STREAMS:
-        raise HTTPException(422, "This PC supports exactly one active feed worker.")
+        raise HTTPException(422, f"active_limit must be between 1 and {MAX_ACTIVE_STREAMS}.")
     with _LOCK:
         active = _active_count()
         if limit < active:
             raise HTTPException(409, f"There are {active} active streams. Stop streams before lowering the limit below the active count.")
-        _write_json(RUNTIME_SETTINGS, {"active_limit": limit})
-    return {"ok": True, "active_limit": _active_limit(), "active_count": _active_count()}
+        _write_json(RUNTIME_SETTINGS, {"schema_version": SETTINGS_SCHEMA_VERSION, "active_limit": limit})
+    return {"ok": True, "active_limit": _active_limit(), "active_count": _active_count(), "resource_profile": _resource_snapshot()}
 
 
 @router.post("/start")
@@ -458,9 +648,12 @@ async def start_stream(request: Request):
             proc = existing.get("process")
             if (proc is not None and proc.poll() is None) or (existing.get("pid") and _pid_alive(int(existing["pid"]))):
                 return {"ok": True, "already_running": True, "stream": _session_status(existing)}
+        market_active = _active_count(market_type)
+        if market_active >= MAX_ACTIVE_PER_MARKET:
+            raise HTTPException(429, f"{market_type} feed quota reached ({market_active}/{MAX_ACTIVE_PER_MARKET}); the release allows at most five NSE and five MT5 feeds.")
         active, limit = _active_count(), _active_limit()
         if active >= limit:
-            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). The hard active-worker maximum is 1; raise it gradually only when your device and Gemini quota can sustain it.")
+            raise HTTPException(429, f"Adaptive stream capacity reached ({active}/{limit}; hard ceiling {MAX_ACTIVE_STREAMS}). Close a feed or retry when CPU/RAM headroom recovers. All feeds share one local Qwen vision lane and one Whisper audio lane.")
         log_path = ROOT / f".multi_stream_{instance_id}.log"
         api_base = os.getenv("QUANT_PILOT_API_BASE", "http://127.0.0.1:8000").rstrip("/")
         command = [
@@ -472,9 +665,9 @@ async def start_stream(request: Request):
             "--channel-name", str(channel.get("name") or channel_id)[:100],
             "--fps", os.getenv("QP_MULTI_STREAM_FPS", "0.25"),
             "--gemini-fps", os.getenv("QP_MULTI_GEMINI_FPS", "0.5"),
-            "--max-side", os.getenv("QP_MULTI_MAX_SIDE", "960"),
+            "--max-side", os.getenv("QP_MULTI_MAX_SIDE", "854"),
             "--jpeg-quality", os.getenv("QP_MULTI_JPEG_QUALITY", "78"),
-            "--review-seconds", os.getenv("QP_MULTI_REVIEW_SECONDS", "15"),
+            "--review-seconds", os.getenv("QP_MULTI_REVIEW_SECONDS", "12"),
         ]
         env = os.environ.copy()
         env["QP_STREAM_INTERNAL_TOKEN"] = STREAM_INTERNAL_TOKEN
@@ -558,7 +751,7 @@ def stop_stream(instance_id: str):
 @router.post("/stop-all")
 def stop_all_streams():
     with _LOCK:
-        stopped = [_stop_instance(key) for key, item in list(_SESSIONS.items()) if item.get("status") not in {"STOPPED", "ERROR"}]
+        stopped = [_stop_instance(key) for key, item in list(_SESSIONS.items()) if _instance_is_alive(item) or item.get("status") not in {"STOPPED", "ERROR", "ENDED"}]
         return {"ok": True, "stopped": len(stopped), "streams": stopped}
 
 
@@ -567,8 +760,14 @@ def get_stream_status():
     with _LOCK:
         streams = [_session_status(item) for item in _SESSIONS.values()]
         streams.sort(key=lambda item: (item.get("market_type", ""), item.get("channel_name", "")))
-        return {"streams": streams, "active_count": _active_count(), "active_limit": _active_limit(),
-                "max_channels": MAX_CHANNELS, "registered_count": len(_all_channels())}
+        resource = _resource_snapshot()
+        active_limit = _active_limit(resource)
+        return {"streams": streams, "active_count": _active_count(), "active_limit": active_limit,
+                "active_counts_by_market": {"NSE_OPTIONS": _active_count("NSE_OPTIONS"), "MT5": _active_count("MT5")},
+                "max_active_streams": MAX_ACTIVE_STREAMS, "max_active_per_market": MAX_ACTIVE_PER_MARKET,
+                "hardware_ceiling": int(resource.get("capacity") or 1),
+                "resource_profile": resource, "max_channels": MAX_CHANNELS,
+                "registered_count": len(_all_channels())}
 
 
 @router.post("/instances/{instance_id}/heartbeat")

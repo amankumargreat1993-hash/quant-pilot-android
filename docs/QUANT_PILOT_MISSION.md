@@ -4,7 +4,7 @@ The canonical current product specification is `MASTER_PROJECT_PROMPT.md` at the
 
 ## Product behaviour
 
-- Windows 10 14393 x64 local AI host, with one active analysis feed total on the i3-7100/8 GB target PC.
+- Windows 10 14393 x64 local AI host, up to ten capture feeds total (five NSE + five MT5) with a shared Qwen/Whisper inference lane and adaptive CPU/RAM admission. Reviews are staggered; ten simultaneous real-time AI analyses are not claimed. Require verified 480p+ source video.
 - Four preset YouTube live searches plus a custom query, discovered every 15 minutes; exact active-broadcast status checked every 60 seconds.
 - Per-stream Start/Stop controls, clear live/ended/unknown states, automatic channel rebinding to a new public broadcast.
 - Layout-aware recent-frame visual-first extraction with literal evidence for each signal field, independently transcribed same-broadcast audio corroboration, and current spreadsheet/order-log support only when it agrees with the active chart.

@@ -1,52 +1,30 @@
 QUANT PILOT — RELEASE VALIDATION REPORT
 ======================================
-Release: Windows 10 x64 build 14393 / Intel i3-7100 / 8 GB RAM profile
-Project owner: Aman Kumar
+Release: Windows 10 x64 build 14393 / Intel Core i3-7100 / 8 GB RAM profile
+Owner: Aman Kumar
 
-Automated checks performed in the build container:
-- Python compilation (backend, tests and release helper scripts): PASS.
-- Python unittest suite: PASS — 233 tests (including Windows database-backup ACL regression and PowerShell native-stderr regression).
-- Source contract validator (automatic DEMO/LIVE, brokers, MT5 ticket lifecycle, one active feed): PASS.
-- JavaScript syntax checks (all backend/static/*.js): PASS.
-- Windows installer source contract: PASS — model downloader and Python unittest are launched with Start-Process, stdout/stderr redirected separately, and success determined by child process exit code.
-- Database pre-migration backup: POSIX uses mode 0600; Windows removes inherited ACLs and grants only the current account, LocalSystem and local Administrators. Migration aborts if ACL application/verification fails.
-- ZIP integrity and required-file check: performed on the final archive after extraction.
-- Sensitive-state scan: release archive excludes .env files other than .env.example, generated bridge tokens, SQLite databases, runtime JSON, local logs, backups, Python bytecode and model caches.
+AUTOMATED CHECKS (build container)
+- Python unittest suite: PASS — 275 tests.
+- Python compilation: PASS — backend and tests.
+- Browser JavaScript syntax: PASS — all backend/static/*.js files.
+- Source contract validation: PASS — scripts/validate_source.sh.
+- Regression coverage includes 500 concurrent-viewer selection and fallback, current-live filtering, hard 10-feed ceiling (5 NSE + 5 MT5), legacy settings migration, strict 480p–720p selection, shared inference scheduling, broker lifecycle and installer behavior.
 
-Implemented code paths:
-- YouTube live search presets + custom query on a 15-minute scheduler; exact-video live-state checks every 60 seconds; per-feed Start/Stop; manual Stop suppression.
-- Presentation-adaptive, chronological multi-frame visual review: charts, annotated red/green zones, tables, trade cards, spreadsheet/trade logs and mixed layouts. Every required trade field must cite a fresh frame and match its literal displayed value.
-- Independent Hindi/English/Hinglish local audio transcription; transcript identity and broadcast ID must match the visual review before entry or lifecycle instructions can route.
-- Ad/non-market/unknown-content guard: pauses trade authorisation until fresh market content returns. The YouTube player API does not provide a supported automatic Skip Ad command; the package does not claim or attempt to click it.
-- Automatic DEMO/LIVE routing code for Zerodha Kite, Angel One SmartAPI and IC Markets MT5, with no per-trade manual approval queue.
-- NSE order state machine: confirmed/partial fills, cancellation reconciliation, protective-stop verification/recovery, stable order tags, duplicate prevention, persisted exits, restart recovery, automatic trailing, partial and full exits.
-- MT5 EA source: exact symbol and position-ticket actions, terminal mode/server matching, server retcode handling, initial SL/TP, trailing, partial close and full close; backend queue is automatic.
-- Dashboard: detected streams with individual Stop controls, video/audio evidence, selected mode/broker, channel-attributed trade journal and lifecycle/recovery history.
-- Confirmed-fill audio: separate synthesized DEMO and REAL tones for entries, partial/full exits, protective stops and emergency exits. No tone for order submission without a confirmed fill; alert journal is cursor-based and idempotent.
-- Local AI profile: llama.cpp CPU + Qwen3-VL 2B Q4/Q8 projector + Faster-Whisper base int8; 50 saved channels, one active full-analysis feed maximum on this PC.
-- Windows 10-compatible installer, resumable local model download, separate stdout/stderr diagnostics, start/stop scripts and logon watchdog.
-- Android remote-monitor source and APK build workflow are included; a compiled APK is not included.
+IMPLEMENTED RELEASE FEATURES
+- Up to 50 saved YouTube channel definitions. Hard capture ceiling 10 total feeds; maximum 5 NSE_OPTIONS and 5 MT5, with new starts downshifted under low available RAM/high CPU.
+- Four preset YouTube searches plus custom query every 15 minutes. For each query, return up to five public current-live results with at least 500 concurrent viewers, sorted by live viewers. If none reach 500, fall back to the top five current-live results ranked by concurrent viewers (when known), total views, and YouTube search rank. Lifetime views never count as concurrent viewers.
+- Exact active video checked every 60 seconds; network/metadata errors are UNKNOWN, not proof that a broadcast ended.
+- Verified video source height 480p–720p only; sub-480p and unknown-height formats are rejected.
+- Concurrent lightweight capture with one shared single-flight Qwen vision lane and one shared Faster-Whisper lane; reviews are staggered. Ten simultaneous real-time AI analyses are not promised on a dual-core / 8 GB PC.
+- Video-first chart/layout reading, independent speech corroboration, spreadsheet/trade-log checks, freshness and contradiction guards.
+- Automatic DEMO/LIVE routing code for Zerodha, Angel One and IC Markets MT5; position lifecycle, protective-stop recovery, trailing, partial/full exits and confirmed-fill sound alerts.
+- Windows installer, update/start/stop scripts, watchdog, source docs and Android remote-monitor source/APK workflow. The archive does not contain a compiled APK.
 
-Not externally verified in this build container:
-- Running PowerShell installer on the user's actual Windows 10 build 14393 PC.
-- Actual NTFS ACL behavior on the user's Windows profile; Windows command invocation is covered by a mocked regression test, not by a live Windows host.
-- Actual local-model inference speed/RAM use or a 24-hour soak test on that PC.
-- MQL5 compilation in MetaEditor and execution in an installed IC Markets terminal.
-- Live or Demo login/order placement/fills/modifications/cancellations against the user's actual Zerodha, Angel One or IC Markets accounts.
-- Android APK binary compilation.
+NOT VERIFIED HERE
+- No live installation on Windows 10 build 14393 and no sustained 10-feed throughput benchmark on the user's exact PC. The actual active limit is adaptive.
+- No MetaEditor compilation or IC Markets terminal acceptance.
+- No authentication or order/fill test against the user's broker accounts; automated tests use fakes and fixtures.
+- No compiled Android APK.
+- No GitHub push of this exact release package.
 
-Tests use fake broker adapters, simulated terminal receipts and fixture frames/audio; they validate software transitions, not broker acceptance, profitability or regulatory compliance. Configure broker API access, permissions and any current static-IP requirements locally. A broker request is not a fill: verify order book / MT5 Trade and Journal. Keep the PC awake, online and signed in for continuous operation. Sleep, power, network, YouTube or broker outages interrupt operation.
-
-Windows Hugging Face and unittest stderr fixes: both Python processes run via Start-Process with separate stdout/stderr files; benign warnings and normal unittest progress are not treated as terminating PowerShell errors. The native child process ExitCode controls pass/fail.
-
-Windows database backup ACL fix: Python's chmod mode bits are not used as a Windows privacy guarantee. The routine applies and verifies a restrictive non-inherited NTFS DACL. See WINDOWS_DATABASE_BACKUP_ACL_FIX.txt.
-
-Sound playback: the dashboard must remain open, Fill sounds must be ON, and browser audio must be unlocked with one initial user interaction. Browser autoplay restrictions are not bypassed.
-
-- Windows Git whitespace normalizer: Markdown hard-break preservation and private-file exclusion regression tests pass.
-
-
-Windows retry/catalogue regression fixes:
-- The default channel split test isolates the shipped 34-channel catalogue from saved user runtime channels, with a separate runtime-merge test.
-- Installer retries reuse the existing matching Git checkout and .venv, skip pip when exact supported dependency versions are installed, and skip Qwen Hub requests when both GGUF caches pass size/header checks.
-- Faster-Whisper, dependency and Hugging Face probes capture child stdout/stderr separately; warnings do not abort setup.
+Real broker use requires local broker setup and DEMO validation first. Check actual fills/protective orders in the broker or MT5 terminal. 24/7 supervision requires the PC to remain powered, awake, signed in and online.

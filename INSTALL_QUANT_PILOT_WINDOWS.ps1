@@ -32,7 +32,7 @@ $ramGB = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
 $logical = [int]$cpu.NumberOfLogicalProcessors
 Write-Host "Detected OS: $($os.Caption) build $($os.BuildNumber)"
 Write-Host "CPU: $($cpu.Name) · logical processors: $logical · RAM: $ramGB GB"
-Write-Host "Hardware profile: i3-7100 / 8 GB; llama.cpp CPU + Qwen3-VL 2B Q4 + Whisper base; 1 full-analysis feed maximum TOTAL."
+Write-Host "Hardware profile: i3-7100 / 8 GB; up to 10 capture feeds (5 NSE + 5 MT5), sharing one Qwen + Whisper inference lane with staggered reviews and adaptive admission."
 if ($ramGB -lt 7.0) { throw "At least 8 GB RAM is required for this low-resource local AI profile. Detected $ramGB GB." }
 
 # 1) Python 3.12/3.11 discovery. Prefer a real python.exe before consulting py.exe.
@@ -296,7 +296,7 @@ checks = {
  "fastapi": ((0, 115, 0), (1, 0, 0)), "uvicorn": ((0, 30, 0), (1, 0, 0)),
  "kiteconnect": ((5, 0, 0), (6, 0, 0)), "python-dotenv": ((1, 0, 0), (2, 0, 0)),
  "httpx": ((0, 27, 0), (1, 0, 0)), "websockets": ((14, 0, 0), (17, 0, 0)),
- "yt-dlp": (None, None), "faster-whisper": ((1, 2, 1), (2, 0, 0))
+ "yt-dlp": (None, None), "faster-whisper": ((1, 2, 1), (2, 0, 0)), "psutil": ((5, 9, 0), (8, 0, 0))
 }
 for name, (minimum, maximum) in checks.items():
     value = numeric_version(name)
@@ -358,8 +358,8 @@ $requiredEnv = @{
     "QP_AI_PROVIDER"="LOCAL"; "QP_OLLAMA_URL"="http://127.0.0.1:8080"; "QP_LLAMACPP_URL"="http://127.0.0.1:8080";
     "QP_VISION_MODEL"="qwen3-vl-2b"; "QP_WHISPER_MODEL"="base";
     "QP_WHISPER_DEVICE"="cpu"; "QP_WHISPER_COMPUTE_TYPE"="int8"; "QP_WHISPER_CPU_THREADS"="1";
-    "QP_MAX_ACTIVE_STREAMS"="1"; "QP_MULTI_STREAM_FPS"="0.25"; "QP_LOCAL_AUDIO_WINDOW_SECONDS"="8"; "QP_MULTI_REVIEW_SECONDS"="30"; "QP_MULTI_MAX_SIDE"="720";
-    "QP_LOCAL_QUEUE_WAIT_SECONDS"="4"; "QP_LOCAL_MAX_TRANSCRIPT_AGE_SECONDS"="30"; "QP_LOCAL_VISION_TIMEOUT_SECONDS"="150"
+    "QP_PHYSICAL_CPU_CORES"="2"; "QP_MAX_ACTIVE_STREAMS"="10"; "QP_MULTI_STREAM_FPS"="0.25"; "QP_LOCAL_AUDIO_WINDOW_SECONDS"="8"; "QP_MULTI_REVIEW_SECONDS"="12"; "QP_MULTI_MAX_SIDE"="854";
+    "QP_LOCAL_QUEUE_WAIT_SECONDS"="20"; "QP_LOCAL_MAX_TRANSCRIPT_AGE_SECONDS"="30"; "QP_LOCAL_VISION_TIMEOUT_SECONDS"="150"
 }
 foreach ($key in $requiredEnv.Keys) {
     if ($envText -match "(?m)^$key=") { $envText = [regex]::Replace($envText, "(?m)^$key=.*$", "$key=$($requiredEnv[$key])") }
@@ -552,4 +552,4 @@ Write-Host "Dashboard: http://127.0.0.1:8000"
 Write-Host "Auto-start task: QUANT PILOT - 24x7 Local AI (runs only while signed in and PC is awake)."
 Write-Host "Model status: http://127.0.0.1:8000/api/local-ai/status (llama.cpp on 127.0.0.1:8080)"
 Write-Host "Android phone monitor: double-click START_QUANT_PILOT_PHONE.bat; Android remote-monitor APK is built by the GitHub Actions workflow after push."
-Write-Host "Hardware profile: 50 saved channels; 1 active feed maximum. Local Qwen3-VL 2B + Faster-Whisper base; one Windows logon watchdog supervises the backend and model server."
+Write-Host "Hardware profile: up to 10 capture feeds (5 NSE + 5 MT5), sharing Qwen3-VL 2B + Faster-Whisper base; staggered reviews and CPU/RAM admission downshift."

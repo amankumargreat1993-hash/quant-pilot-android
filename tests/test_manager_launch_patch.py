@@ -13,13 +13,12 @@ SPEC.loader.exec_module(PATCHER)
 
 MANAGER_FIXTURE = '''"""Bounded multi-livestream manager with isolated per-channel state.
 
-Supports 50 saved YouTube channels and up to 8 concurrent worker sessions.
-The default active limit is 4; the hard cap protects Android/Termux resources,
-network bandwidth and provider rate limits.
+Supports 50 saved channels and one active worker session maximum on the low-resource Windows profile.
+The default and maximum active limit are both 1; this cap protects CPU and RAM.
 """
 import os, subprocess, signal, time
 from pathlib import Path
-MAX_ACTIVE_STREAMS = 8
+MAX_ACTIVE_STREAMS = 1
 
 def _pid_alive(pid: int | None) -> bool:
     if not pid or pid <= 1:
@@ -39,7 +38,7 @@ def _is_ingest_pid(pid: int) -> bool:
         return False
 
 
-def _active_limit():
+def _active_limit() -> int:
     pass
 
 def _active_count():
@@ -60,7 +59,7 @@ async def start_stream():
                 return {"ok": True, "already_running": True}
         active, limit = _active_count(), _active_limit()
         if active >= limit:
-            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). The hard active-worker maximum is 8; raise it gradually only when your device and Gemini quota can sustain it.")
+            raise HTTPException(429, f"Active stream limit reached ({active}/{limit}). The hard active-worker maximum is 1; raise it gradually only when your device and Gemini quota can sustain it.")
         log_path = ROOT / f".multi_stream_{instance_id}.log"
         command = ["python", "stream_ingest.py"]
         fps = os.getenv("QP_MULTI_STREAM_FPS", "1")
@@ -118,7 +117,7 @@ class WorkerLaunchPatchTests(unittest.TestCase):
         self.assertIn('"start_new_session": True', patched)
         self.assertNotIn("start_new_session = True", patched)
         self.assertIn("taskkill.exe", patched)
-        self.assertIn("MAX_ACTIVE_STREAMS = 1", patched)
+        self.assertIn("MAX_ACTIVE_STREAMS = 10", patched)
         compile(patched, "multi_stream_manager.py", "exec")
 
     def test_existing_worker_guard_cannot_consume_worker_launch(self):

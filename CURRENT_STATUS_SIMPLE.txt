@@ -2,7 +2,7 @@ QUANT PILOT — CURRENT RELEASE SUMMARY
 ====================================
 Windows 10 x64, low-resource local AI profile.
 
-- Up to 50 saved YouTube channel definitions; one active full AI feed at a time.
+- Up to 50 saved YouTube channel definitions; maximum 10 capture feeds total (5 NSE + 5 MT5), subject to live resource admission. Qwen/Whisper inference is shared and staggered; ten-feed real-time AI analysis is not promised.
 - Built-in four YouTube discovery queries and custom query; discovery every 15 minutes, live-state check every 60 seconds.
 - One Start/Stop control per detected feed.
 - Video-first, multi-frame, layout-aware chart/table/Excel review; independent Hindi/English/Hinglish audio corroboration.
@@ -12,3 +12,5 @@ Windows 10 x64, low-resource local AI profile.
 Windows target: i3-7100 / 8 GB / Windows build 14393. Qwen3-VL 2B Q4 + Whisper base int8, CPU. Performance depends on the actual PC and stream. 24/7 requires no sleep/hibernate, online network and active user sign-in.
 
 Installer runs Python compile and unit tests. Build-environment test results do not replace installation on the target Windows PC, MetaEditor compilation or tests against actual broker terminals. No prebuilt APK is included; Android source and workflow are included.
+
+Latest update: maximum 10 capture feeds total (5 NSE + 5 MT5), single shared/staggered Qwen + Whisper review, YouTube preference for >=500 live viewers with top-five popularity fallback only when none reach 500, and enforced 480p minimum. Ten-feed throughput is not benchmarked on the target PC.

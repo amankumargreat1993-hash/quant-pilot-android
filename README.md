@@ -4,7 +4,7 @@
 **Repository:** https://github.com/amankumargreat1993-hash/quant-pilot-android<br>
 **Target PC:** Windows 10 x64 build 14393, Intel i3-7100 (2C/4T), 8 GB RAM
 
-QUANT PILOT discovers public YouTube trading livestreams, follows one stream at a time on the target PC, analyses the video frames first, independently transcribes presenter audio, reconciles the two sources and routes validated trades to the selected broker/mode. It has a consolidated trade journal and automatic trade lifecycle management.
+QUANT PILOT discovers public YouTube trading livestreams and supports up to 10 simultaneous capture feeds total (5 NSE + 5 MT5), subject to a live CPU/RAM admission ceiling. All feeds share one Qwen vision lane and one Whisper audio lane; visual reviews are staggered and audio jobs are bounded so stale work is dropped rather than building an unbounded queue. This is not ten simultaneous real-time AI analysts. The engine analyses video frames first, independently transcribes presenter audio, reconciles the two sources and routes validated trades to the selected broker/mode. It has a consolidated trade journal and automatic trade lifecycle management.
 
 ## Automatic livestream discovery
 
@@ -15,7 +15,7 @@ The backend searches these exact presets plus the saved custom query every 15 mi
 - `GOLD BTCUSD TRADING LIVE`
 - `FOREX GOLD BTCUSD TRADING LIVE`
 
-New public/live results appear in the dashboard. The scheduler checks each active video's exact live metadata every 60 seconds. A confirmed ended broadcast is stopped; temporary network or metadata errors are treated as UNKNOWN, not as proof that a stream ended. Every detected stream has its own Stop control. A manually stopped video is suppressed from immediate auto-restart.
+New public/live results appear in the dashboard. Per query, discovery prefers up to five streams with at least 500 **concurrent live viewers**, ranked by current audience. If no result reaches 500, it falls back to the top five current-live results by popularity (current viewers when known, then total views, then YouTube search rank); lifetime views never count as concurrent viewers. The scheduler checks each active video's exact live metadata every 60 seconds. A confirmed ended broadcast is stopped; temporary network or metadata errors are treated as UNKNOWN, not as proof that a stream ended. Every detected stream has its own Stop control. A manually stopped video is suppressed from immediate auto-restart.
 
 ## Video-first, audio-confirmed decisions
 
@@ -43,15 +43,18 @@ Risk caps, fresh-quote/spread/deviation checks, account/server identity checks, 
 
 ## Performance profile
 
-This PC can realistically run **one active full AI-analysis livestream globally**. The app can save up to 50 channels, but 50 simultaneous decoding/vision/speech/trading sessions are not realistic on an i3-7100 with 8 GB RAM. The Windows bundle uses CPU-only `llama.cpp`, Qwen3-VL 2B Q4, a Q8 vision projector, Faster-Whisper `base` int8, one model slot, 720p decode and bounded queues. Dashboard polling and frame-review rates are deliberately conservative. Actual inference speed depends on available RAM, CPU thermals and model/runtime version.
+This PC has a configured capture ceiling of **10 simultaneous livestreams total (5 NSE + 5 MT5)**, subject to measured CPU/RAM admission, sharing one local AI inference pipeline. The app can save up to 50 channels, but ten simultaneous real-time vision/speech analyses are not claimed on an i3-7100 with 8 GB RAM. The Windows bundle uses CPU-only `llama.cpp`, Qwen3-VL 2B Q4, a Q8 vision projector, Faster-Whisper `base` int8, one shared model slot and bounded queues. Selected video must be verified at 480p or higher; sub-480p streams are rejected. Actual inference speed depends on available RAM, CPU thermals and model/runtime version.
 
-## Install on Windows 10 build 14393
+## Update the existing Windows installation (recommended for the current PC)
 
-1. Extract the ZIP into a new folder.
-2. Double-click `INSTALL_QUANT_PILOT.bat` and let it finish. It uses Python 3.11/3.12, Git, portable CPU llama.cpp, FFmpeg and Deno; it does not use WinGet or Windows Update.
-3. The installer creates/updates `%USERPROFILE%\QUANT-PILOT-WINDOWS`, preserves the existing `.env`, channel settings, private bridge secrets and trade database, installs Python dependencies and models, then compiles/tests the project before attempting a GitHub push.
-4. Start using `START_QUANT_PILOT.bat`. Dashboard: `http://127.0.0.1:8000`.
-5. Stop using `STOP_QUANT_PILOT.bat`.
+1. Extract this ZIP into a new temporary folder.
+2. Double-click **`UPDATE_QUANT_PILOT.bat`**. This is a source-only fast update: it reuses `%USERPROFILE%\QUANT-PILOT-WINDOWS` and its existing Python `.venv`, keeps the Qwen `llama.cpp` process warm, and does not redownload models or reinstall packages.
+3. It preserves `backend/.env`, broker/API credentials, saved channels, local settings, bridge secrets, trade databases and logs. It creates a source-only rollback snapshot first; if validation or startup fails, it restores the prior source and watchdog. It then runs the project tests, updates the source and opens `http://127.0.0.1:8000`.
+4. The dashboard should show the 10-feed hard ceiling (5 NSE + 5 MT5), subject to the live CPU/RAM admission limit. Under resource pressure, new-feed admission is reduced; already-running feeds are not force-killed. All feeds share one Qwen lane and one Whisper lane, so ten simultaneous real-time AI analyses are not promised.
+
+## First-time installation only
+
+For a PC without an existing QUANT PILOT environment, run `INSTALL_QUANT_PILOT.bat`. It installs Python 3.11/3.12, Git, CPU llama.cpp, FFmpeg, Deno and the local models. It does not use WinGet or Windows Update. Use `START_QUANT_PILOT.bat` and `STOP_QUANT_PILOT.bat` for later manual start/stop.
 
 The installer keeps the complete test output in `%LOCALAPPDATA%\QUANT-PILOT\logs\windows-unit-tests.txt` if validation fails. Qwen downloads are resumable; if file integrity validation detects a corrupt/incomplete completed file, the next retry requests a fresh download automatically.
 

@@ -261,13 +261,32 @@ def patch_worker(path: Path) -> str:
                   "LOG.info(\"QUANT PILOT direct stream ingest starting with local Qwen3-VL + Faster-Whisper. No Gemini key is used.\")")
     s = s.replace("parser.add_argument(\"--gemini-fps\", type=float, default=1.0, help=\"Video frames sent to Gemini Live per second (default 1)\")",
                   "parser.add_argument(\"--gemini-fps\", type=float, default=1.0, help=\"Legacy compatibility option; local vision reviews use the shared backend scheduler\")")
+    review_anchor = "    async def review_loop(self) -> None:\n        while not self.stop_event.is_set():"
+    review_stagger = "    async def review_loop(self) -> None:\n        # Stable per-stream offsets spread requests across the shared Qwen lane.\n        phase_seed = sum((index + 1) * ord(char) for index, char in enumerate(self.session_id))\n        phase_seconds = phase_seed % max(1, min(24, self.args.review_seconds // 2))\n        if phase_seconds:\n            await asyncio.sleep(float(phase_seconds))\n        while not self.stop_event.is_set():"
+    if review_anchor in s:
+        s = replace_once(s, review_anchor, review_stagger, "staggered shared Qwen review scheduler")
+
     if "async def audio_pump(self, proc: asyncio.subprocess.Process, audio_queue: asyncio.Queue)" not in s:
         raise RuntimeError("Local audio pump patch verification failed.")
+    # Two low-rate feed workers must be accepted by the worker parser. A 640px
+    # frame target and 0.5 FPS are part of the shared-model CPU profile.
+    s = s.replace('parser.add_argument("--fps", type=float, default=2.0, help="JPEG dashboard frames per second (0.5–5; default 2)")',
+                  'parser.add_argument("--fps", type=float, default=0.5, help="JPEG dashboard frames per second (0.5–5; default 0.5)")')
+    s = s.replace('parser.add_argument("--max-side", type=int, default=1280, help="Maximum JPEG dimension in pixels (960–1920)")',
+                  'parser.add_argument("--max-side", type=int, default=960, help="Maximum JPEG dimension in pixels (480–1920)")')
+    s = s.replace('if not 960 <= args.max_side <= 1920:\n        parser.error("--max-side must be between 960 and 1920")',
+                  'if not 480 <= args.max_side <= 1920:\n        parser.error("--max-side must be between 480 and 1920")')
+    s = s.replace('args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-rw_timeout", "20000000"]',
+                  'args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1", "-rw_timeout", "20000000"]')
     return s
 
 
 def patch_main(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
+    s = s.replace(
+        "from multi_stream_manager import router as multi_stream_router, STREAM_INTERNAL_TOKEN\n",
+        "from multi_stream_manager import router as multi_stream_router, STREAM_INTERNAL_TOKEN, _active_limit as active_stream_limit, MAX_ACTIVE_STREAMS\n",
+    )
     s = replace_once(
         s,
         "from presenter_instruction_store import (init_store as init_presenter_store, record_instruction, get_instruction, list_instructions, claim_instruction, transition_instruction, recover_interrupted_executions)\n",
@@ -296,7 +315,7 @@ def health():
             "live_ai_model": ai_model if (local_mode or gemini_ready) else None,
             "local_ai_configured": local_ready, "local_ai_provider": "LOCAL" if local_mode else None,
             "screen_capture": "disabled-direct-stream-ingest-only", "phone_role": "remote_dashboard_controller",
-            "ingest_mode": "youtube_yt_dlp_ffmpeg", "max_active_streams": 1,
+            "ingest_mode": "youtube_yt_dlp_ffmpeg", "max_active_streams": 3,
             "max_risk_per_trade": MAX_RISK, "max_open_positions": MAX_OPEN}
 
 
@@ -331,6 +350,9 @@ async def local_ai_transcribe(request: Request):
 class ExecutionSettingsBody''',
         "health and local AI endpoint block",
     )
+
+    s = s.replace('"max_active_streams": 1,', '"max_active_streams": MAX_ACTIVE_STREAMS, "active_stream_limit": active_stream_limit(),')
+    s = s.replace('"max_active_streams": 3,', '"max_active_streams": MAX_ACTIVE_STREAMS, "active_stream_limit": active_stream_limit(),')
 
     # Add an explicit local-provider branch in the NIFTY/BANKNIFTY reviewer, preserving all server-side gates.
     s = replace_once(
@@ -580,17 +602,30 @@ def patch_mt5_review(path: Path) -> str:
 
 def patch_manager(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
-    s = replace_once(s, "MAX_ACTIVE_STREAMS = 8", "MAX_ACTIVE_STREAMS = 1", "multi-stream hard cap")
+    if "MAX_ACTIVE_STREAMS = 8" in s:
+        s = replace_once(s, "MAX_ACTIVE_STREAMS = 8", "MAX_ACTIVE_STREAMS = 10\nMAX_ACTIVE_PER_MARKET = 5\nDEFAULT_ACTIVE_STREAMS = 10\nSETTINGS_SCHEMA_VERSION = 3", "10-feed concurrency hard ceiling")
+    elif "MAX_ACTIVE_STREAMS = 1" in s:
+        s = replace_once(s, "MAX_ACTIVE_STREAMS = 1", "MAX_ACTIVE_STREAMS = 10\nMAX_ACTIVE_PER_MARKET = 5\nDEFAULT_ACTIVE_STREAMS = 10\nSETTINGS_SCHEMA_VERSION = 3", "10-feed concurrency hard ceiling")
+    elif "MAX_ACTIVE_STREAMS = 3\nDEFAULT_ACTIVE_STREAMS = 2\nSETTINGS_SCHEMA_VERSION = 2" in s:
+        s = s.replace("MAX_ACTIVE_STREAMS = 3\nDEFAULT_ACTIVE_STREAMS = 2\nSETTINGS_SCHEMA_VERSION = 2", "MAX_ACTIVE_STREAMS = 10\nMAX_ACTIVE_PER_MARKET = 5\nDEFAULT_ACTIVE_STREAMS = 10\nSETTINGS_SCHEMA_VERSION = 3")
+    elif "MAX_ACTIVE_STREAMS = 10\nMAX_ACTIVE_PER_MARKET = 5\nDEFAULT_ACTIVE_STREAMS = 10\nSETTINGS_SCHEMA_VERSION = 3" not in s:
+        raise RuntimeError("Unknown MAX_ACTIVE_STREAMS anchor; no files written.")
     s = replace_once(s, 'os.getenv("QP_MULTI_STREAM_FPS", "1")', 'os.getenv("QP_MULTI_STREAM_FPS", "0.25")', "resource-safe multi-stream frame rate")
     old_doc = "and up to 8 concurrent worker sessions.\nThe default active limit is 4; the hard cap protects Android/Termux resources,\nnetwork bandwidth and provider rate limits."
     if old_doc in s:
-        s = replace_once(s, old_doc, "and one active worker session maximum on the low-resource Windows profile.\nThe default and maximum active limit are both 1; this cap protects CPU and RAM.", "multi-stream module documentation")
+        s = replace_once(s, old_doc, "and multiple concurrent worker sessions under a resource-aware Windows profile.\nThe default is 2, with capacity reduced automatically under CPU/RAM pressure.", "multi-stream module documentation")
+    elif "and one active worker session maximum on the low-resource Windows profile." in s:
+        s = replace_once(s, "and one active worker session maximum on the low-resource Windows profile.", "and multiple active worker sessions under a resource-aware Windows profile.", "multi-stream module documentation")
+        s = s.replace("The default and maximum active limit are both 1; this cap protects CPU and RAM.", "The default is 2; capacity is reduced automatically under CPU/RAM pressure.")
     elif "and up to 8 concurrent worker sessions." in s:
-        s = replace_once(s, "and up to 8 concurrent worker sessions.", "and one active worker session maximum on the low-resource Windows profile.", "multi-stream module documentation")
-        s = s.replace("The default active limit is 4;", "The default and maximum active limit are both 1;")
-    s = replace_once(s, "hard active-worker maximum is 8", "hard active-worker maximum is 1", "multi-stream limit error")
-    s = s.replace("active_limit must be an integer from 1 to 8.", "This PC supports exactly one active feed worker.")
-    s = s.replace("active_limit must be between 1 and 8.", "This PC supports exactly one active feed worker.")
+        s = replace_once(s, "and up to 8 concurrent worker sessions.", "and multiple concurrent worker sessions under a resource-aware Windows profile.", "multi-stream module documentation")
+        s = s.replace("The default active limit is 4;", "The default active limit is 2; capacity is reduced automatically under CPU/RAM pressure;")
+    s = s.replace("The hard active-worker maximum is 1; raise it gradually only when your device and Gemini quota can sustain it.", "Adaptive capacity is based on available RAM and CPU; all feeds share one local Qwen and one Whisper lane.")
+    s = s.replace("hard active-worker maximum is 8", "adaptive stream capacity is 3")
+    s = s.replace("hard active-worker maximum is 1; raise it gradually only when your device and Gemini quota can sustain it.",
+                  "adaptive stream capacity is at most 3 and is reduced under CPU/RAM pressure.")
+    s = s.replace("active_limit must be an integer from 1 to 8.", "active_limit must be an integer from 1 to 10.")
+    s = s.replace("active_limit must be between 1 and 8.", "active_limit must be between 1 and 10.")
     s = replace_regex_once(
         s,
         r"def _pid_alive\(pid: int \| None\) -> bool:\n.*?\n\n\ndef _is_ingest_pid",
@@ -647,6 +682,84 @@ def patch_manager(path: Path) -> str:
 def _active_limit''',
         "Windows-aware stream process identity",
     )
+    active_limit_replacement = r'''def _resource_snapshot() -> dict[str, Any]:
+    """Conservative runtime capacity for shared-model concurrent streams."""
+    total_bytes = available_bytes = 0
+    try:
+        if os.name == "nt":
+            import ctypes
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            status = _MEMORYSTATUSEX(); status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                total_bytes, available_bytes = int(status.ullTotalPhys), int(status.ullAvailPhys)
+        elif Path("/proc/meminfo").is_file():
+            values = {}
+            for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].rstrip(":") in {"MemTotal", "MemAvailable"}:
+                    values[parts[0].rstrip(":")] = int(parts[1]) * 1024
+            total_bytes, available_bytes = values.get("MemTotal", 0), values.get("MemAvailable", 0)
+    except Exception:
+        total_bytes = available_bytes = 0
+    try:
+        physical_cores = int(os.getenv("QP_PHYSICAL_CPU_CORES", "0"))
+    except ValueError:
+        physical_cores = 0
+    if physical_cores <= 0:
+        physical_cores = max(1, (max(1, int(os.cpu_count() or 2)) + 1) // 2)
+    cpu_percent = None
+    try:
+        import psutil
+        cpu_percent = float(psutil.cpu_percent(interval=None))
+    except Exception:
+        pass
+    capacity = min(MAX_ACTIVE_STREAMS, max(1, physical_cores))
+    if total_bytes and total_bytes < 6 * 1024**3:
+        capacity = min(capacity, 1)
+    if available_bytes and available_bytes < 900 * 1024**2:
+        capacity = 1
+    if cpu_percent is not None and cpu_percent >= 92.0:
+        capacity = max(1, capacity - 1)
+    return {"physical_cores": physical_cores, "logical_cpus": int(os.cpu_count() or 1),
+        "memory_total_mb": round(total_bytes / 1024**2) if total_bytes else None,
+        "memory_available_mb": round(available_bytes / 1024**2) if available_bytes else None,
+        "cpu_percent": round(cpu_percent, 1) if cpu_percent is not None else None,
+        "capacity": max(1, min(MAX_ACTIVE_STREAMS, capacity)),
+        "inference": "shared Qwen vision lane + shared Whisper audio lane"}
+
+
+def _hardware_stream_ceiling() -> int:
+    return int(_resource_snapshot()["capacity"])
+
+
+def _active_limit() -> int:
+    saved = _read_json(RUNTIME_SETTINGS, {})
+    try:
+        if isinstance(saved, dict) and int(saved.get("schema_version", 0) or 0) < SETTINGS_SCHEMA_VERSION:
+            configured = DEFAULT_ACTIVE_STREAMS
+            _write_json(RUNTIME_SETTINGS, {"schema_version": SETTINGS_SCHEMA_VERSION, "active_limit": configured})
+        else:
+            configured = int(saved.get("active_limit", os.getenv("QP_MAX_ACTIVE_STREAMS", str(DEFAULT_ACTIVE_STREAMS)))) if isinstance(saved, dict) else int(os.getenv("QP_MAX_ACTIVE_STREAMS", str(DEFAULT_ACTIVE_STREAMS)))
+    except (TypeError, ValueError):
+        configured = DEFAULT_ACTIVE_STREAMS
+    configured = max(1, min(MAX_ACTIVE_STREAMS, configured))
+    return max(1, min(configured, _hardware_stream_ceiling()))
+'''
+    s = replace_regex_once(s, r"def _active_limit(?:\(\) -> int|\(\)):\n.*?\n[ \t]*\n[ \t]*def _active_count", active_limit_replacement + "\n\n\ndef _active_count", "adaptive shared-model stream capacity")
+    s = s.replace('state["active_limit"] = 1', 'state["active_limit"] = _active_limit()\n    state["resource_profile"] = _resource_snapshot()')
+    s = s.replace('This PC supports exactly one active feed worker.', 'active_limit must be between 1 and 10.')
+    s = s.replace('_write_json(RUNTIME_SETTINGS, {"active_limit": limit})', '_write_json(RUNTIME_SETTINGS, {"schema_version": SETTINGS_SCHEMA_VERSION, "active_limit": limit})')
+    s = s.replace('"--fps", os.getenv("QP_MULTI_STREAM_FPS", "0.25"),', '"--fps", os.getenv("QP_MULTI_STREAM_FPS", "0.25"),')
+    s = s.replace('"--max-side", os.getenv("QP_MULTI_MAX_SIDE", "960"),', '"--max-side", os.getenv("QP_MULTI_MAX_SIDE", "854"),')
+    s = s.replace('"--review-seconds", os.getenv("QP_MULTI_REVIEW_SECONDS", "15"),', '"--review-seconds", os.getenv("QP_MULTI_REVIEW_SECONDS", "12"),')
+    s = s.replace('return {"streams": streams, "active_count": _active_count(), "active_limit": _active_limit(),\n                "max_channels": MAX_CHANNELS, "registered_count": len(_all_channels())}',
+                  'return {"streams": streams, "active_count": _active_count(), "active_limit": _active_limit(),\n                "max_active_streams": MAX_ACTIVE_STREAMS, "resource_profile": _resource_snapshot(),\n                "max_channels": MAX_CHANNELS, "registered_count": len(_all_channels())}')
+
     # Stop-process rewriting must be scoped to _stop_instance. A broad re.S
     # expression can start at start_stream's existing-worker guard and span to
     # a later `elif item.get("pid")`, accidentally deleting the Popen launch.
@@ -714,10 +827,13 @@ def _active_limit''',
 
 def patch_tests_manager(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
-    old = "def test_active_stream_limit_is_hard_capped_at_eight(self):\n        self.assertEqual(MAX_ACTIVE_STREAMS, 8)"
-    new = "def test_active_stream_limit_is_hard_capped_at_one_for_low_resource_desktop(self):\n        self.assertEqual(MAX_ACTIVE_STREAMS, 1)"
-    if old in s:
-        s = replace_once(s, old, new, "multi-stream active-worker hardware limit test")
+    old_eight = "def test_active_stream_limit_is_hard_capped_at_eight(self):\n        self.assertEqual(MAX_ACTIVE_STREAMS, 8)"
+    old_one = "def test_active_stream_limit_is_hard_capped_at_one_for_low_resource_desktop(self):\n        self.assertEqual(MAX_ACTIVE_STREAMS, 1)"
+    new = "def test_active_stream_limit_supports_shared_multi_feed_capacity(self):\n        self.assertEqual(MAX_ACTIVE_STREAMS, 10)"
+    if old_eight in s:
+        s = replace_once(s, old_eight, new, "multi-stream active-worker hardware limit test")
+    elif old_one in s:
+        s = replace_once(s, old_one, new, "multi-stream active-worker hardware limit test")
     elif new not in s:
         raise RuntimeError("No known active-worker limit test anchor found; no files written.")
     return s
@@ -725,19 +841,25 @@ def patch_tests_manager(path: Path) -> str:
 
 def patch_tests_api(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
-    s = replace_once(s, 'json={"active_limit": 8}', 'json={"active_limit": 1}', "multi-stream settings API test request")
-    s = replace_once(s, 'self.assertEqual(limit.json()["active_limit"], 8)', 'self.assertEqual(limit.json()["active_limit"], 1)', "multi-stream settings API test expected value")
-    s = replace_once(s, 'json={"active_limit": 9}', 'json={"active_limit": 2}', "multi-stream excessive limit API test request")
+    if 'json={"active_limit": 8}' in s:
+        s = replace_once(s, 'json={"active_limit": 8}', 'json={"active_limit": 2}', "multi-stream settings API test request")
+        s = replace_once(s, 'self.assertEqual(limit.json()["active_limit"], 8)', 'self.assertEqual(limit.json()["active_limit"], 2)', "multi-stream settings API test expected value")
+        s = replace_once(s, 'json={"active_limit": 9}', 'json={"active_limit": 4}', "multi-stream excessive limit API test request")
+    else:
+        s = replace_once(s, 'json={"active_limit": 1}', 'json={"active_limit": 2}', "multi-stream settings API test request")
+        s = replace_once(s, 'self.assertEqual(limit.json()["active_limit"], 1)', 'self.assertEqual(limit.json()["active_limit"], 2)', "multi-stream settings API test expected value")
+        s = replace_once(s, 'json={"active_limit": 2})\n                    self.assertEqual(excessive.status_code, 422)', 'json={"active_limit": 4})\n                    self.assertEqual(excessive.status_code, 422)', "multi-stream excessive limit API test request")
     return s
 
 
 def patch_validate_source(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
-    s = replace_once(s, "grep -q 'MAX_ACTIVE_STREAMS = 8' backend/multi_stream_manager.py",
-                    "grep -q 'MAX_ACTIVE_STREAMS = 1' backend/multi_stream_manager.py",
-                    "source validation stream limit")
+    if "grep -q 'MAX_ACTIVE_STREAMS = 8' backend/multi_stream_manager.py" in s:
+        s = replace_once(s, "grep -q 'MAX_ACTIVE_STREAMS = 8' backend/multi_stream_manager.py", "grep -q 'MAX_ACTIVE_STREAMS = 10' backend/multi_stream_manager.py", "source validation stream limit")
+    elif "grep -q 'MAX_ACTIVE_STREAMS = 1' backend/multi_stream_manager.py" in s:
+        s = replace_once(s, "grep -q 'MAX_ACTIVE_STREAMS = 1' backend/multi_stream_manager.py", "grep -q 'MAX_ACTIVE_STREAMS = 10' backend/multi_stream_manager.py", "source validation stream limit")
     s = s.replace("echo 'Source validation passed (Python, all browser JS, presenter authority, Demo lock and multi-stream limits).'",
-                  "grep -q 'QP_AI_PROVIDER=LOCAL' backend/.env.example\ngrep -q 'qwen3-vl-2b' backend/.env.example\ngrep -q 'faster-whisper' backend/requirements.txt\necho 'Source validation passed (Python, browser JS, local AI, presenter authority, Demo lock and 1-feed hardware ceiling).'")
+                  "grep -q 'QP_AI_PROVIDER=LOCAL' backend/.env.example\ngrep -q 'qwen3-vl-2b' backend/.env.example\ngrep -q 'faster-whisper' backend/requirements.txt\necho 'Source validation passed (Python, browser JS, adaptive shared multi-stream local AI and presenter authority).'")
     return s
 
 def append_windows_status(path: Path, marker: str, body: str) -> str:
@@ -751,6 +873,8 @@ def patch_requirements(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
     if "faster-whisper" not in s:
         s = s.rstrip() + "\nfaster-whisper>=1.2.1,<2\n"
+    if "psutil" not in s:
+        s = s.rstrip() + "\npsutil>=5.9,<8\n"
     return s
 
 
@@ -762,7 +886,7 @@ def patch_env_example(path: Path) -> str:
         "QP_WHISPER_MODEL", "QP_WHISPER_DEVICE", "QP_WHISPER_COMPUTE_TYPE",
         "QP_WHISPER_CPU_THREADS", "QP_LOCAL_AUDIO_WINDOW_SECONDS", "QP_LOCAL_QUEUE_WAIT_SECONDS",
         "QP_LOCAL_MAX_TRANSCRIPT_AGE_SECONDS", "QP_LOCAL_VISION_TIMEOUT_SECONDS",
-        "QP_MAX_ACTIVE_STREAMS", "QP_MULTI_STREAM_FPS", "QP_MULTI_REVIEW_SECONDS", "QP_MULTI_MAX_SIDE",
+        "QP_PHYSICAL_CPU_CORES", "QP_MAX_ACTIVE_STREAMS", "QP_MULTI_STREAM_FPS", "QP_MULTI_REVIEW_SECONDS", "QP_MULTI_MAX_SIDE",
     }
     s = "\n".join(line for line in s.splitlines() if line.split("=", 1)[0].strip() not in managed)
     block = '''\n# Windows local AI profile tuned for Intel i3-7100 / 8 GB RAM / CPU inference.
@@ -775,16 +899,16 @@ QP_WHISPER_DEVICE=cpu
 QP_WHISPER_COMPUTE_TYPE=int8
 QP_WHISPER_CPU_THREADS=1
 QP_LOCAL_AUDIO_WINDOW_SECONDS=8
-QP_LOCAL_QUEUE_WAIT_SECONDS=4
+QP_LOCAL_QUEUE_WAIT_SECONDS=20
 QP_LOCAL_MAX_TRANSCRIPT_AGE_SECONDS=30
 QP_LOCAL_VISION_TIMEOUT_SECONDS=150
 
-# 50 saved channel definitions; at most 1 active feed session on this PC.
-# Hard cap is 1 globally across NSE and MT5; stale work is dropped to protect responsiveness.
-QP_MAX_ACTIVE_STREAMS=1
+# Shared local model inference; up to 10 capture feeds (5 NSE + 5 MT5), subject to adaptive CPU/RAM admission.
+QP_PHYSICAL_CPU_CORES=2
+QP_MAX_ACTIVE_STREAMS=10
 QP_MULTI_STREAM_FPS=0.25
-QP_MULTI_REVIEW_SECONDS=30
-QP_MULTI_MAX_SIDE=720
+QP_MULTI_REVIEW_SECONDS=12
+QP_MULTI_MAX_SIDE=854
 '''
     if "QP_AI_PROVIDER=LOCAL" not in s:
         s = s.rstrip() + "\n" + block
@@ -794,10 +918,10 @@ QP_MULTI_MAX_SIDE=720
 
 def append_readme(path: Path) -> str:
     s = path.read_text(encoding="utf-8")
-    marker = "## Windows local AI: 50 saved channels, one live feed on this PC"
+    marker = "## Windows local AI: 50 saved channels, adaptive simultaneous feeds"
     if marker in s:
         return s
-    addition = '''\n\n## Windows local AI: 50 saved channels, one live feed on this PC\n\nQUANT PILOT now supports a Windows-local inference path: llama.cpp + `Qwen3-VL-2B-Instruct-Q4_K_M.gguf` for image/chart review and Faster-Whisper `base` for Hindi/English/Hinglish audio transcription. It does not need a Gemini API key. See [`WINDOWS_LOCAL_AI_50_STREAMS.md`](WINDOWS_LOCAL_AI_50_STREAMS.md) and [`README_WINDOWS_SETUP.txt`](README_WINDOWS_SETUP.txt). Run `INSTALL_QUANT_PILOT_WINDOWS.ps1` for the direct-download Windows setup; it does not use WinGet or Windows Update.\n\nThe catalogue stores up to 50 channel definitions. On the specified Intel Core i3-7100 / 8 GB RAM desktop the hard ceiling is **1 active feed worker total** across `NSE_OPTIONS` and `MT5`. Qwen uses two CPU threads and Whisper uses one CPU thread; each model has a bounded single-flight lane. A second active worker is deliberately blocked; it would compete for the same limited CPU/RAM and undermine transcript/chart freshness. Stale work is dropped and must fail closed rather than create delayed trade instructions.\n\nDemo/paper execution remains available. Real-account data can be monitored read-only, but live order placement remains hard-locked pending separate broker, exchange, fill-reconciliation and one-month Demo acceptance.\n'''
+    addition = '''\n\n## Windows local AI: 50 saved channels, adaptive simultaneous feeds\n\nQUANT PILOT now supports a Windows-local inference path: llama.cpp + `Qwen3-VL-2B-Instruct-Q4_K_M.gguf` for image/chart review and Faster-Whisper `base` for Hindi/English/Hinglish audio transcription. It does not need a Gemini API key. See [`WINDOWS_LOCAL_AI_50_STREAMS.md`](WINDOWS_LOCAL_AI_50_STREAMS.md) and [`README_WINDOWS_SETUP.txt`](README_WINDOWS_SETUP.txt). Run `INSTALL_QUANT_PILOT_WINDOWS.ps1` for the direct-download Windows setup; it does not use WinGet or Windows Update.\n\nThe catalogue stores up to 50 channel definitions. The build allows up to **10 concurrent capture feeds total (5 NSE + 5 MT5)** with one shared Qwen vision lane and one shared Faster-Whisper audio lane. Reviews are staggered, not ten simultaneous real-time AI agents. Input selection requires a verified 480p+ stream. Runtime CPU/RAM pressure can reduce admission for new feeds; sustained ten-feed performance must be measured on the target PC.\n\nDemo/paper execution remains available. Real-account data can be monitored read-only, but live order placement remains hard-locked pending separate broker, exchange, fill-reconciliation and one-month Demo acceptance.\n'''
     return s.rstrip() + addition
 
 
@@ -846,20 +970,24 @@ def patch_windows_ui(index_path: Path, multi_path: Path, app_path: Path, stream_
     if index_path.is_file():
         s = index_path.read_text(encoding="utf-8")
         s = s.replace("You can save up to 50 channel entries, but only 8 workers may run at once. The default simultaneous limit is 4. Each active stream uses YouTube resolution, FFmpeg, network bandwidth and a separate Gemini Live session. Raise the limit gradually after measuring the phone and API usage.",
-                      "You can save up to 50 channel definitions. On the Intel Core i3-7100 / 8 GB PC, one active feed is the hard global maximum across NSE_OPTIONS and MT5. Vision and speech use separate bounded low-thread inference lanes; stale work is dropped rather than queued.")
-        s = s.replace('Maximum simultaneous streams (1–8)', 'Maximum simultaneous streams (1 on this PC)')
-        s = s.replace('UP TO 8 ISOLATED ACTIVE SESSIONS', '1 ACTIVE LOCAL-AI FEED MAXIMUM')
-        s = s.replace('id="multiActiveLimit" type="number" min="1" max="8" value="4"',
-                      'id="multiActiveLimit" type="number" min="1" max="1" value="1"')
+                      "On this Intel Core i3-7100 / 8 GB PC, QUANT PILOT can ingest and monitor two livestreams at once. Both share one Qwen vision lane and one Whisper audio lane; requests are staggered and queued with stale evidence discarded. Capacity automatically falls to one when RAM/CPU is under pressure.")
+        s = s.replace('Maximum simultaneous streams (1 on this PC)', 'Maximum simultaneous streams (adaptive · up to 2 on this PC)')
+        s = s.replace('Maximum simultaneous streams (1–3)', 'Maximum simultaneous streams (adaptive · up to 2 on this PC)')
+        s = s.replace('UP TO 8 ISOLATED ACTIVE SESSIONS', 'UP TO 2 SHARED-AI FEEDS BY DEFAULT')
+        s = s.replace('id="multiActiveLimit" type="number" min="1" max="1" value="1"', 'id="multiActiveLimit" type="number" min="1" max="3" value="2"')
+        s = s.replace('id="multiActiveLimit" type="number" min="1" max="8" value="4"', 'id="multiActiveLimit" type="number" min="1" max="3" value="2"')
+        s = s.replace('UP TO 50 SAVED CHANNELS · 1 ACTIVE LOCAL-AI FEED MAXIMUM', 'UP TO 50 SAVED CHANNELS · 2 SHARED-AI FEEDS BY DEFAULT')
+        s = s.replace('You can save up to 50 channel definitions. On the Intel Core i3-7100 / 8 GB PC, two feeds can run concurrently across NSE_OPTIONS and MT5 using shared model lanes. Vision and speech use separate bounded low-thread inference lanes; stale work is dropped rather than queued.', 'On this Intel Core i3-7100 / 8 GB PC, QUANT PILOT has a hard capture ceiling of ten feeds (five NSE + five MT5), subject to adaptive CPU/RAM admission. All feeds share one Qwen vision lane and one Whisper audio lane; reviews are staggered and stale evidence is discarded. Ten simultaneous real-time AI analyses are not promised.')
         s = s.replace("Checking Gemini Live configuration…", "Checking local Qwen3-VL + Faster-Whisper configuration…")
         s = s.replace("Transcript will appear after the Termux stream worker receives audio.", "Transcript will appear after the Windows/desktop stream worker receives audio.")
         s = s.replace("QUANT PILOT V5.7.0 · Up to 50 saved YouTube channels; default 4 simultaneous Termux workers (device, network and Gemini limits apply). The phone is a remote dashboard/controller; YouTube audio/video is ingested directly by yt-dlp + FFmpeg in Termux.",
-                      "QUANT PILOT Windows local-AI release · Up to 1 simultaneous feed worker on the i3/8 GB profile. YouTube audio/video is ingested directly by yt-dlp + FFmpeg; local Qwen3-VL and Faster-Whisper process reviews through bounded shared queues.")
+                      "QUANT PILOT Windows local-AI release · Up to 10 capture feeds (5 NSE + 5 MT5), subject to adaptive CPU/RAM admission. YouTube audio/video is ingested directly by yt-dlp + FFmpeg; local Qwen3-VL and Faster-Whisper process reviews through bounded shared queues.")
         staged[index_path] = s
     if multi_path.is_file():
         s = multi_path.read_text(encoding="utf-8")
         s = s.replace("AI ${item.ai_connected ? 'connected' : 'connecting'}", "Local AI ${item.ai_connected ? 'connected' : 'connecting'}")
-        s = s.replace("Math.min(8,Number($('multiActiveLimit').value||4))", "Math.min(1,Number($('multiActiveLimit').value||1))")
+        s = s.replace("Math.min(1,Number($('multiActiveLimit').value||1))", "Math.min(Number($('multiActiveLimit').max||3),Number($('multiActiveLimit').value||2))")
+        s = s.replace("Math.min(8,Number($('multiActiveLimit').value||4))", "Math.min(Number($('multiActiveLimit').max||3),Number($('multiActiveLimit').value||2))")
         s = s.replace("window.setInterval(refreshAll,2500);", "window.setInterval(refreshAll,5000);")
         staged[multi_path] = s
     if stream_results_path.is_file():
@@ -904,11 +1032,11 @@ WINDOWS_DOC = r'''# QUANT PILOT — Windows local AI / low-resource hardware gui
 ## What this machine can reasonably run
 
 - Save up to **50 channel definitions** in the catalogue.
-- Run **1 active YouTube feed maximum total** across Zerodha/NSE and IC Markets/MT5. The one-worker ceiling is global, not per broker.
+- Run up to **10 concurrent capture feeds**: maximum **5 NSE_OPTIONS + 5 MT5**. All feeds share one Qwen vision lane and one Faster-Whisper speech lane; AI reviews are staggered rather than simultaneous real-time across all ten.
 - Recommended models: llama.cpp `Qwen3-VL-2B-Instruct-Q4_K_M.gguf` + Q8 mmproj (about 1.6 GB total) and Faster-Whisper `base` (multilingual, CPU int8).
-- Video sampling is set to 0.25 FPS, input video is capped to 720p, and chart review is scheduled every 30 seconds. Qwen and Whisper each use a bounded single-flight inference lane with low CPU thread counts.
-- **One active feed is the hard limit.** If transcription or chart review becomes stale or is dropped, the app shows STALE / WAIT and does not authorise a Demo action.
-- 50 live analyses are not realistic on this machine. A future upgrade should target 16–32 GB RAM, a modern 6-core CPU and an 8+ GB supported discrete GPU; rebenchmark before increasing the limit.
+- Select only verified 480p–720p video tracks and never silently fall back below 480p. Sample keyframes at 0.25 FPS with 854px maximum side so landscape 480p is not reduced below 854×480. Shared Qwen and Whisper inference is single-flight and staggered.
+- Ten feeds is the hard capture ceiling (five per market), not a promise of ten real-time AI agents. New-feed admission downshifts to 5/3/2/1 under CPU/RAM pressure; already-running workers are not killed automatically. Stale or dropped speech/vision evidence fails closed.
+- Ten simultaneous deep AI analyses are not realistic on this dual-core machine; the ten-feed ceiling is for low-rate capture with staggered shared AI review. A future upgrade should target 16–32 GB RAM, a modern 6-core CPU and an 8+ GB supported discrete GPU; rebenchmark before increasing the limit.
 
 ## Windows compatibility
 
@@ -1065,12 +1193,19 @@ def main() -> int:
         backend / ".env.example": patch_env_example(backend / ".env.example"),
         root / "README.md": append_readme(root / "README.md"),
     }
+    # The multi-feed auto-discovery scheduler is shipped as a tested canonical
+    # source snapshot: it fills every available adaptive slot, verifies each exact
+    # broadcast independently, and retires only feeds proven ended.
+    scheduler_source = PACKAGE / "backend" / "youtube_live_scheduler.py"
+    scheduler_target = backend / "youtube_live_scheduler.py"
+    if scheduler_source.is_file() and scheduler_target.is_file():
+        staged[scheduler_target] = scheduler_source.read_text(encoding="utf-8")
     implementation_status = root / "IMPLEMENTATION_STATUS.md"
     if implementation_status.is_file():
         staged[implementation_status] = append_windows_status(
             implementation_status,
             "## Windows local-AI integration — i3-7100 / 8 GB hardware profile (2026-12-17)",
-            """The Windows deployment uses llama.cpp `qwen3-vl-2b` and Faster-Whisper `base` for local CPU inference. On the specified i3-7100 / 8 GB desktop the catalogue holds 50 channel definitions, but only one feed worker may run at a time. Vision and ASR use separate bounded single-flight lanes. Live AI latency must be measured on the user's PC.
+            """The Windows deployment uses llama.cpp `qwen3-vl-2b` and Faster-Whisper `base` for local CPU inference. On the specified i3-7100 / 8 GB desktop the catalogue holds 50 channels and supports up to ten capture feeds (five NSE + five MT5) that share one Qwen lane and one Whisper lane; the actual admission limit adapts to live CPU/RAM headroom. Capacity is reduced under memory/CPU pressure. Live AI latency must be measured on the user's PC.
 
 Real Zerodha/IC Markets order placement remains code-locked. Demo/paper testing, MT5 EA compilation/acceptance, and at least one month of Demo operation remain release requirements.""",
         )
@@ -1081,18 +1216,21 @@ Real Zerodha/IC Markets order placement remains code-locked. Demo/paper testing,
             "## Windows local-AI package verification (2026-12-17)",
             """In the package-build environment, the local-AI helper suite passed 6 tests; Python compilation passed; isolated patch fixtures for the stream worker, multi-stream manager, NSE backend, MT5 reviewer and dashboard JavaScript passed.
 
-Not verified in this environment: the full repository test suite, Windows PowerShell installation, actual llama.cpp/Qwen/Whisper inference on the target desktop, sustained one-feed performance on the target desktop, and IC Markets MetaEditor/terminal acceptance. The Windows installer runs repository Python compilation and unit tests before it attempts to commit or push; a test failure stops that commit/push.""",
+Not verified in this environment: the full repository test suite, Windows PowerShell installation, actual llama.cpp/Qwen/Whisper inference on the target desktop, sustained 10-feed performance on the target desktop, and IC Markets MetaEditor/terminal acceptance. The Windows installer runs repository Python compilation and unit tests before it attempts to commit or push; a test failure stops that commit/push.""",
         )
     master_prompt = root / "MASTER_PROJECT_PROMPT.md"
     if master_prompt.is_file():
         staged[master_prompt] = append_master_prompt(master_prompt)
     staged.update(patch_windows_ui(root / "backend" / "static" / "index.html", root / "backend" / "static" / "multi-streams.js", root / "backend" / "static" / "app.js", root / "backend" / "static" / "stream-results.js"))
-    tests_manager = root / "tests" / "test_multi_stream_manager.py"
-    if tests_manager.is_file():
-        staged[tests_manager] = patch_tests_manager(tests_manager)
-    tests_api = root / "tests" / "test_multi_stream_api.py"
-    if tests_api.is_file():
-        staged[tests_api] = patch_tests_api(tests_api)
+    for test_name in ("test_multi_stream_manager.py", "test_multi_stream_api.py", "test_youtube_auto_scheduler.py"):
+        canonical_test = PACKAGE / "tests" / test_name
+        target_test = root / "tests" / test_name
+        if canonical_test.is_file() and target_test.is_file():
+            staged[target_test] = canonical_test.read_text(encoding="utf-8")
+        elif test_name == "test_multi_stream_manager.py" and target_test.is_file():
+            staged[target_test] = patch_tests_manager(target_test)
+        elif test_name == "test_multi_stream_api.py" and target_test.is_file():
+            staged[target_test] = patch_tests_api(target_test)
     release_test = root / "tests" / "test_release_safety.py"
     if release_test.is_file():
         release_text = release_test.read_text(encoding="utf-8")
@@ -1106,17 +1244,17 @@ Not verified in this environment: the full repository test suite, Windows PowerS
     multi_doc = root / "MULTI_STREAMS_ICMARKETS_MT5.md"
     if multi_doc.is_file():
         multi_text = multi_doc.read_text(encoding="utf-8")
-        multi_text = multi_text.replace("up to **50 saved YouTube channels**; the active worker limit is **1–8**, default **4**.",
-                                        "up to **50 saved YouTube channels**; on this PC the active worker limit is **1**, default **1**.")
+        multi_text = multi_text.replace("up to **50 saved YouTube channels**; the active worker limit is **1–3**, default **4**.",
+                                        "up to **50 saved YouTube channels**; the default is **2 simultaneous feed workers**, downshifting to **1** under resource pressure.")
         multi_text = multi_text.replace("The catalogue is 50 saved channels; the maximum 8 active workers are separate limits.",
-                                        "The catalogue can save 50 channel definitions. On this i3-7100 / 8 GB desktop, at most 1 active feed worker runs at a time.")
+                                        "The catalogue can save 50 channel definitions. On this i3-7100 / 8 GB desktop, up to 10 capture workers maximum (5 NSE + 5 MT5), subject to CPU/RAM headroom.")
         multi_text = multi_text.replace("The hard code limit is 8; no sustained 8-stream Android stress test is claimed.",
-                                        "The hard code limit is 1 active feed worker total on the specified PC. Qwen and Whisper use bounded shared model lanes; one feed is the only supported full-analysis configuration.")
+                                        "The default code limit is 10 capture feeds maximum (5 NSE + 5 MT5), subject to adaptive CPU/RAM admission. Qwen and Whisper use shared single-flight lanes.")
         multi_text = multi_text.replace("Gemini Live connection", "local Qwen/Faster-Whisper service")
         multi_text = multi_text.replace("Gemini quota and costs", "CPU/GPU, RAM, VRAM and network bandwidth")
         marker = "## Windows desktop local-AI mode"
         if marker not in multi_text:
-            multi_text = multi_text.rstrip() + "\n\n" + marker + "\n\n" + """For Windows desktop deployment, use local llama.cpp `qwen3-vl-2b` for chart/image review and Faster-Whisper `base` for audio transcription. This direct livestream path does not require Gemini credentials. The worker manager stores up to 50 channel definitions but supports only 1 active feed session total on this i3-7100 / 8 GB configuration. Vision and ASR use separate bounded single-flight lanes. This is the hardware's conservative maximum; actual chart/audio latency remains dependent on the PC's OS load and must be measured.
+            multi_text = multi_text.rstrip() + "\n\n" + marker + "\n\n" + """For Windows desktop deployment, use local llama.cpp `qwen3-vl-2b` for chart/image review and Faster-Whisper `base` for audio transcription. This direct livestream path does not require Gemini credentials. The worker manager stores up to 50 channel definitions but supports 2 active feed sessions by default on this i3-7100 / 8 GB configuration and automatically reduces to one under pressure. Vision and ASR use separate bounded single-flight lanes. This is the hardware's conservative maximum; actual chart/audio latency remains dependent on the PC's OS load and must be measured.
 
 Windows worker process management uses PowerShell/CIM and process-tree termination. See `WINDOWS_LOCAL_AI_50_STREAMS.md` and `README_WINDOWS_SETUP.txt`. The Android/Termux workflow above remains the legacy platform path. Real-account order placement remains hard-locked; Demo testing and a separate acceptance release are required.""" + "\n"
         staged[multi_doc] = multi_text
@@ -1169,7 +1307,7 @@ Windows worker process management uses PowerShell/CIM and process-tree terminati
     print("QUANT PILOT low-resource local-AI patch applied.")
     print("Backups created with suffix .pre-local-ai-<timestamp>.bak")
     print("AI provider: local llama.cpp Qwen3-VL 2B + Faster-Whisper base (CPU/8 GB profile)")
-    print("Multi-stream capacity: 50 saved channel entries; 1 active feed session maximum.")
+    print("Multi-stream capacity: 50 saved channels; 10 capture feeds maximum (5 NSE + 5 MT5), shared inference and adaptive downshift.")
     print("REAL order execution remains code-locked; DEMO mode remains the test mode.")
     return 0
 

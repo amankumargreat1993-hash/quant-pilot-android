@@ -1,8 +1,8 @@
-"""Server-owned, 15-minute YouTube live discovery and single-feed supervisor.
+"""Server-owned, 15-minute YouTube live discovery and resource-adaptive multi-feed supervisor.
 
 The scheduler runs inside the QUANT PILOT backend, not the browser. It scans the
 four fixed queries plus an optional custom query, saves newly found channels,
-keeps a dashboard catalogue of results, and auto-runs at most one analysis feed.
+keeps a dashboard catalogue of results, and auto-fills the hardware-adaptive concurrent analysis slots.
 A managed worker ingests the exact selected video URL and is stopped only after yt-dlp confirms that video is no longer live;
 transient network errors are treated as UNKNOWN and do not kill the feed.
 """
@@ -64,9 +64,18 @@ def get_discovery_state() -> dict[str, Any]:
     state.setdefault("last_scan_at", None)
     state.setdefault("next_scan_at", None)
     state.setdefault("active_auto_stream", None)
+    state.setdefault("active_auto_streams", [])
     state.setdefault("suppressed_video_ids", [])
     state.setdefault("last_scan_errors", [])
     state.setdefault("custom_query", "")
+    try:
+        import multi_stream_manager as manager
+        state["resource_profile"] = manager._resource_snapshot()
+        state["active_limit"] = manager._active_limit(state["resource_profile"])
+        state["active_count"] = manager._active_count()
+    except Exception:
+        state.setdefault("active_limit", 1)
+        state.setdefault("active_count", 0)
     return state
 
 
@@ -158,6 +167,12 @@ def _save_discovered_channel(manager: Any, result: dict[str, Any]) -> str | None
         return None
     for existing in channels:
         if str(existing.get("url") or "").rstrip("/") == channel_url.rstrip("/"):
+            market_type = str(result.get("market_type") or "")
+            categories = list(dict.fromkeys([*(existing.get("categories") or []), market_type]))
+            if market_type in {"NSE_OPTIONS", "MT5"} and categories != (existing.get("categories") or []):
+                merged = dict(existing)
+                merged["categories"] = categories
+                manager._save_override(merged)
             return str(existing["id"])
     if len(channels) >= manager.MAX_CHANNELS:
         return None
@@ -235,92 +250,89 @@ async def _check_live(url: str) -> bool:
 
 
 async def _retire_ended_auto_feed(manager: Any, state: dict[str, Any]) -> bool:
-    """Return True when the scheduler currently owns a running auto feed."""
+    """Reconcile every scheduler-owned feed; UNKNOWN never terminates a worker."""
     from fastapi import HTTPException
-    managed = None
+    active_records: list[dict[str, Any]] = []
     with manager._LOCK:
-        for session_id, item in list(manager._SESSIONS.items()):
-            if item.get("auto_discovery"):
-                managed = (session_id, item)
-                break
-    if not managed:
-        state["active_auto_stream"] = None
-        return False
-    session_id, item = managed
-    # Verify the exact broadcast we started, not the channel's /live page.
-    # A channel may already be hosting a new show after this video ends.
-    live_url = str(item.get("auto_discovery_video_url") or item.get("url") or "").strip()
-    if not item.get("auto_discovery_video_url"):
-        live_url = str(item.get("auto_discovery_channel_url") or live_url).rstrip("/")
-        if live_url and not live_url.endswith("/live"):
-            live_url += "/live"
-    try:
-        still_live = await _check_live(live_url)
-    except Exception as exc:
-        state["active_auto_stream"] = {
-            "stream_id": session_id,
-            "channel_name": item.get("channel_name"),
-            "status": "LIVE_STATE_UNKNOWN",
-            "verification_error": f"{type(exc).__name__}: {str(exc)[:180]}",
-            "last_checked_at": _iso(),
-        }
-        # Never terminate a potentially healthy broadcast because YouTube or
-        # the local network temporarily failed to answer metadata requests.
-        return True
-    if still_live:
-        item["last_live_verified_at"] = time.time()
-        session_status = manager._session_status(item)
-        ended_status = str(session_status.get("status") or "").upper()
-        if ended_status == "STOPPED":
-            # A deliberate operator stop should not be undone on the next
-            # 60-second supervisor tick. Suppress this exact video; a future
-            # broadcast on the same channel has a new video ID and may be followed.
-            suppressed = state.setdefault("suppressed_video_ids", [])
-            video_id = str(item.get("auto_discovery_video_id") or "")
-            if video_id and video_id not in suppressed:
-                suppressed.append(video_id)
-            state["suppressed_video_ids"] = suppressed[-100:]
-            item["auto_discovery"] = False
-            state["active_auto_stream"] = None
-            return False
-        if ended_status in {"ERROR", "ENDED"}:
-            item["auto_discovery"] = False
-            state["active_auto_stream"] = None
-            return False
-        state["active_auto_stream"] = {
-            "stream_id": session_id,
-            "channel_name": item.get("channel_name"),
-            "status": session_status.get("status", "LIVE"),
-            "last_checked_at": _iso(),
-        }
-        return True
-    try:
-        with manager._LOCK:
-            manager._stop_instance(session_id)
-    except HTTPException:
-        pass
-    item["auto_discovery"] = False
-    item["status"] = "ENDED"
-    item["ended_at"] = _iso()
-    state["active_auto_stream"] = None
-    state.setdefault("ended_streams", [])
-    state["ended_streams"] = ([{
-        "stream_id": session_id,
-        "channel_name": item.get("channel_name"),
-        "ended_at": _iso(),
-        "reason": "YouTube metadata confirmed that the current public livestream has ended or is no longer available.",
-    }] + state["ended_streams"])[:30]
-    LOG.info("Auto-discovery stopped ended YouTube livestream %s (%s).", item.get("channel_name"), session_id)
-    return False
+        managed = [(session_id, item) for session_id, item in list(manager._SESSIONS.items())
+                   if item.get("auto_discovery")]
+    for session_id, item in managed:
+        live_url = str(item.get("auto_discovery_video_url") or item.get("url") or "").strip()
+        if not item.get("auto_discovery_video_url"):
+            live_url = str(item.get("auto_discovery_channel_url") or live_url).rstrip("/")
+            if live_url and not live_url.endswith("/live"):
+                live_url += "/live"
+        try:
+            still_live = await _check_live(live_url)
+        except Exception as exc:
+            active_records.append({
+                "stream_id": session_id, "channel_name": item.get("channel_name"),
+                "status": "LIVE_STATE_UNKNOWN",
+                "verification_error": f"{type(exc).__name__}: {str(exc)[:180]}",
+                "last_checked_at": _iso(),
+            })
+            # A temporary YouTube or network failure is not proof a feed ended.
+            continue
+        if still_live:
+            item["last_live_verified_at"] = time.time()
+            session_status = manager._session_status(item)
+            ended_status = str(session_status.get("status") or "").upper()
+            if ended_status == "STOPPED":
+                suppressed = state.setdefault("suppressed_video_ids", [])
+                video_id = str(item.get("auto_discovery_video_id") or "")
+                if video_id and video_id not in suppressed:
+                    suppressed.append(video_id)
+                state["suppressed_video_ids"] = suppressed[-100:]
+                item["auto_discovery"] = False
+                continue
+            if ended_status in {"ERROR", "ENDED"}:
+                item["auto_discovery"] = False
+                continue
+            active_records.append({
+                "stream_id": session_id, "channel_name": item.get("channel_name"),
+                "video_id": item.get("auto_discovery_video_id"),
+                "status": session_status.get("status", "LIVE"), "last_checked_at": _iso(),
+            })
+            continue
+        try:
+            with manager._LOCK:
+                manager._stop_instance(session_id)
+        except HTTPException:
+            pass
+        item["auto_discovery"] = False
+        item["status"] = "ENDED"
+        item["ended_at"] = _iso()
+        state.setdefault("ended_streams", [])
+        state["ended_streams"] = ([{
+            "stream_id": session_id, "channel_name": item.get("channel_name"),
+            "ended_at": _iso(),
+            "reason": "YouTube metadata confirmed that the current public livestream has ended or is no longer available.",
+        }] + state["ended_streams"])[:30]
+        LOG.info("Auto-discovery stopped ended YouTube livestream %s (%s).", item.get("channel_name"), session_id)
+    state["active_auto_streams"] = active_records
+    state["active_auto_stream"] = active_records[0] if active_records else None
+    return bool(active_records)
 
 
 async def _start_first_auto_candidate(manager: Any, state: dict[str, Any]) -> bool:
-    """Start the first still-live, clearly classified result when resources are free."""
-    if manager._active_count() != 0:
-        return False
+    """Fill every available auto-follow slot, never exceeding adaptive capacity."""
+    started_any = False
     candidates = state.get("latest_results") if isinstance(state.get("latest_results"), list) else []
     suppressed = {str(value) for value in state.get("suppressed_video_ids", [])}
-    for candidate in candidates[:10]:
+    capacity_fn = getattr(manager, "_active_limit", None)
+    capacity = int(capacity_fn()) if callable(capacity_fn) else 1
+    for candidate in candidates[:40]:
+        if manager._active_count() >= capacity:
+            break
+        market_type = str(candidate.get("market_type") or "")
+        market_counter = getattr(manager, "_active_count", None)
+        if callable(market_counter) and market_type in {"NSE_OPTIONS", "MT5"}:
+            try:
+                market_active = int(market_counter(market_type))
+            except TypeError:  # compatibility for isolated test doubles/older manager shims
+                market_active = 0
+            if market_active >= int(getattr(manager, "MAX_ACTIVE_PER_MARKET", 5)):
+                continue
         video_id = str(candidate.get("video_id") or candidate.get("video_url") or "")
         if video_id and video_id in suppressed:
             continue
@@ -329,8 +341,26 @@ async def _start_first_auto_candidate(manager: Any, state: dict[str, Any]) -> bo
         if not channel_id or market_type not in {"NSE_OPTIONS", "MT5"}:
             continue
         try:
-            # Search results age while the 15-minute interval runs. Verify and
-            # ingest the exact selected video, never the mutable channel /live page.
+            if callable(getattr(manager, "instance_id_for", None)):
+                instance_id = manager.instance_id_for(str(channel_id), market_type)
+            else:
+                instance_id = f"{channel_id}-{'mt5' if market_type == 'MT5' else 'nse_options'}"
+        except Exception:
+            continue
+        with manager._LOCK:
+            existing = manager._SESSIONS.get(instance_id)
+            alive_check = getattr(manager, "_instance_is_alive", None)
+            existing_alive = bool(alive_check(existing)) if existing and callable(alive_check) else bool(existing and existing.get("status") not in {"STOPPED", "ERROR", "ENDED"})
+            if existing and existing_alive:
+                continue
+            duplicate_video = any(
+                str(item.get("auto_discovery_video_id") or "") == video_id
+                and (bool(alive_check(item)) if callable(alive_check) else item.get("status") not in {"STOPPED", "ERROR", "ENDED"})
+                for item in manager._SESSIONS.values()
+            )
+        if duplicate_video:
+            continue
+        try:
             if not await _check_live(str(candidate.get("video_url") or "")):
                 continue
         except Exception as exc:
@@ -338,10 +368,8 @@ async def _start_first_auto_candidate(manager: Any, state: dict[str, Any]) -> bo
                      candidate.get("channel_name"), type(exc).__name__)
             continue
         payload = {
-            "channel_id": channel_id,
-            "market_type": market_type,
-            "url": candidate["video_url"],
-            "auto_discovery": True,
+            "channel_id": channel_id, "market_type": market_type,
+            "url": candidate["video_url"], "auto_discovery": True,
             "auto_discovery_video_id": candidate.get("video_id"),
             "auto_discovery_video_url": candidate.get("video_url"),
             "auto_discovery_channel_url": candidate.get("channel_url"),
@@ -351,7 +379,9 @@ async def _start_first_auto_candidate(manager: Any, state: dict[str, Any]) -> bo
         try:
             started_result = await manager.start_stream(_JSONRequest(payload))
             stream = started_result.get("stream") or {}
-            stream_id = str(stream.get("stream_id") or "")
+            stream_id = str(stream.get("stream_id") or instance_id)
+            if started_result.get("already_running"):
+                continue  # A manually started stream is not taken over by discovery.
             with manager._LOCK:
                 live_item = manager._SESSIONS.get(stream_id)
                 if live_item is not None:
@@ -361,16 +391,20 @@ async def _start_first_auto_candidate(manager: Any, state: dict[str, Any]) -> bo
                     live_item["auto_discovery_video_url"] = candidate.get("video_url")
                     live_item["auto_discovery_channel_url"] = candidate.get("channel_url")
                     live_item["auto_discovery_started_at"] = time.time()
-            state["active_auto_stream"] = {
+            active_records = state.setdefault("active_auto_streams", [])
+            active_records = [record for record in active_records if record.get("stream_id") != stream_id]
+            active_records.append({
                 "stream_id": stream_id, "channel_name": candidate.get("channel_name"),
-                "video_title": candidate.get("title"), "market_type": market_type,
-                "underlying": candidate.get("underlying"), "mt5_symbol": candidate.get("mt5_symbol"),
-                "query": candidate.get("search_query"), "status": stream.get("status", "STARTING"),
-                "started_at": _iso(),
-            }
+                "video_title": candidate.get("title"), "video_id": candidate.get("video_id"),
+                "market_type": market_type, "underlying": candidate.get("underlying"),
+                "mt5_symbol": candidate.get("mt5_symbol"), "query": candidate.get("search_query"),
+                "status": stream.get("status", "STARTING"), "started_at": _iso(),
+            })
+            state["active_auto_streams"] = active_records
+            state["active_auto_stream"] = active_records[0] if active_records else None
+            started_any = True
             LOG.info("Auto-follow started exact verified video %s from channel %s (%s).",
                      candidate.get("video_id"), candidate.get("channel_name"), market_type)
-            return True
         except Exception as exc:
             state.setdefault("auto_start_errors", [])
             state["auto_start_errors"] = ([{
@@ -379,15 +413,15 @@ async def _start_first_auto_candidate(manager: Any, state: dict[str, Any]) -> bo
             }] + state["auto_start_errors"])[:20]
             LOG.warning("Could not auto-start discovered channel %s (%s).",
                         candidate.get("channel_name"), type(exc).__name__)
-    return False
+    return started_any
 
 
 async def monitor_once() -> dict[str, Any]:
     """Check the auto-followed feed each minute, independent of the search cadence."""
     import multi_stream_manager as manager
     state = get_discovery_state()
-    running = await _retire_ended_auto_feed(manager, state)
-    if not running and manager._active_count() == 0:
+    await _retire_ended_auto_feed(manager, state)
+    if manager._active_count() < manager._active_limit():
         await _start_first_auto_candidate(manager, state)
     _write_state(state)
     return state
@@ -402,30 +436,44 @@ async def scan_once() -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     seen: set[str] = set()
-    for query, market_type in _query_list(state):
-        try:
-            found = await search_live_streams(query, max_results=10)
-            for raw in found:
-                classified = _classify(raw, query, market_type)
-                if not classified:
-                    continue
-                video_id = str(classified.get("video_id") or classified.get("video_url") or "")
-                if not video_id or video_id in seen:
-                    continue
-                seen.add(video_id)
-                if classified.get("market_type") in {"NSE_OPTIONS", "MT5"}:
-                    channel_id = _save_discovered_channel(manager, classified)
-                else:
-                    channel_id = None  # Unsupported SENSEX-only results remain visible but cannot be auto-followed.
-                classified["channel_id"] = channel_id
-                classified["catalogued"] = channel_id is not None
-                results.append(classified)
-        except Exception as exc:
-            errors.append({"query": query, "error": f"{type(exc).__name__}: {str(exc)[:240]}"})
-            LOG.warning("YouTube discovery query failed (%s): %s", query, type(exc).__name__)
+    queries = _query_list(state)
+    search_slots = asyncio.Semaphore(2)
 
-    # Retain a bounded dashboard record with deterministic query priority.
-    old = state.get("latest_results") if isinstance(state.get("latest_results"), list) else []
+    async def run_query(query: str, market_type: str):
+        async with search_slots:
+            try:
+                found = await search_live_streams(query, max_results=10)
+                return query, market_type, found, None
+            except Exception as exc:
+                return query, market_type, [], f"{type(exc).__name__}: {str(exc)[:320]}"
+
+    query_results = await asyncio.gather(*(run_query(query, market) for query, market in queries))
+    for query, market_type, found, error in query_results:
+        if error:
+            errors.append({"query": query, "error": error})
+            LOG.warning("YouTube discovery query failed (%s): %s", query, error)
+            continue
+        for raw in found:
+            classified = _classify(raw, query, market_type)
+            if not classified:
+                continue
+            video_id = str(classified.get("video_id") or classified.get("video_url") or "")
+            if not video_id or video_id in seen:
+                continue
+            seen.add(video_id)
+            if classified.get("market_type") in {"NSE_OPTIONS", "MT5"}:
+                channel_id = _save_discovered_channel(manager, classified)
+            else:
+                channel_id = None  # Unsupported SENSEX-only results remain visible but cannot be auto-followed.
+            classified["channel_id"] = channel_id
+            classified["catalogued"] = channel_id is not None
+            results.append(classified)
+
+    # Merge query lists by current live viewers first, with popularity score and
+    # original order as stable tie-breakers. This avoids preset-order bias.
+    results.sort(key=lambda item: (
+        int(item.get("live_viewers") or 0), int(item.get("popularity_score") or 0),
+        str(item.get("title") or "").casefold()), reverse=True)
     state["latest_results"] = results[:40]
     state["last_scan_started_at"] = _iso(started)
     state["last_scan_at"] = _iso()
@@ -433,10 +481,12 @@ async def scan_once() -> dict[str, Any]:
     state["last_scan_errors"] = errors
     state["last_scan_status"] = "OK" if not errors else ("PARTIAL" if results else "ERROR")
     state["query_results_count"] = len(results)
-    state["active_limit"] = 1
+    state["resource_profile"] = manager._resource_snapshot()
+    state["active_limit"] = manager._active_limit(state["resource_profile"])
+    state["active_count"] = manager._active_count()
 
-    existing_auto_running = await _retire_ended_auto_feed(manager, state)
-    if not existing_auto_running and manager._active_count() == 0:
+    await _retire_ended_auto_feed(manager, state)
+    if manager._active_count() < manager._active_limit():
         await _start_first_auto_candidate(manager, state)
 
     # Avoid overwriting a custom query changed while a search was in progress.
@@ -449,7 +499,7 @@ async def scan_once() -> dict[str, Any]:
 
 async def discovery_scheduler_loop() -> None:
     """Search every 15 minutes and monitor the selected broadcast every minute."""
-    LOG.info("YouTube discovery active: 4 preset queries + optional custom query every 15 minutes; feed state checked every 60 seconds.")
+    LOG.info("YouTube discovery active: four preset queries + optional custom query every 15 minutes; live results prefer 500+ concurrent viewers, then top-five popularity fallback; max 10 feeds (5 NSE + 5 MT5) subject to adaptive host headroom; feed state checked every 60 seconds.")
     last_scan = 0.0
     while True:
         started = time.monotonic()

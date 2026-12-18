@@ -100,7 +100,7 @@ def patch_manager_exact_discovery_video(manager: str) -> str:
 def patch_discovery_routes(manager: str) -> str:
     if "def youtube_discovery_status()" in manager:
         return manager
-    routes = '''\n\n@router.get("/discovery/status")\ndef youtube_discovery_status():\n    from youtube_live_scheduler import get_discovery_state\n    state = get_discovery_state()\n    state["catalog_count"] = len(_all_channels())\n    state["active_count"] = _active_count()\n    state["active_limit"] = 1\n    return state\n\n\n@router.post("/discovery/custom-query")\nasync def youtube_discovery_custom_query(request: Request):\n    try:\n        body = await request.json()\n    except Exception:\n        raise HTTPException(400, "Expected a JSON object with a custom search query.")\n    if not isinstance(body, dict):\n        raise HTTPException(400, "Expected a JSON object with a custom search query.")\n    from youtube_live_scheduler import set_custom_query\n    try:\n        return set_custom_query(str(body.get("query") or ""))\n    except ValueError as exc:\n        raise HTTPException(422, str(exc))\n\n\n@router.post("/discovery/scan-now")\nasync def youtube_discovery_scan_now():\n    from youtube_live_scheduler import scan_once\n    return await scan_once()\n'''
+    routes = '''\n\n@router.get("/discovery/status")\ndef youtube_discovery_status():\n    from youtube_live_scheduler import get_discovery_state\n    state = get_discovery_state()\n    state["catalog_count"] = len(_all_channels())\n    state["active_count"] = _active_count()\n    state["active_limit"] = _active_limit()\n    return state\n\n\n@router.post("/discovery/custom-query")\nasync def youtube_discovery_custom_query(request: Request):\n    try:\n        body = await request.json()\n    except Exception:\n        raise HTTPException(400, "Expected a JSON object with a custom search query.")\n    if not isinstance(body, dict):\n        raise HTTPException(400, "Expected a JSON object with a custom search query.")\n    from youtube_live_scheduler import set_custom_query\n    try:\n        return set_custom_query(str(body.get("query") or ""))\n    except ValueError as exc:\n        raise HTTPException(422, str(exc))\n\n\n@router.post("/discovery/scan-now")\nasync def youtube_discovery_scan_now():\n    from youtube_live_scheduler import scan_once\n    return await scan_once()\n'''
     anchor = '\n@router.get("/catalog")\n'
     if manager.count(anchor) != 1:
         raise RuntimeError(f"Expected one manager catalog route anchor, found {manager.count(anchor)}; no files written.")
@@ -108,12 +108,14 @@ def patch_discovery_routes(manager: str) -> str:
 
 
 def patch_manual_stop_controls(js: str) -> str:
-    """Show an individual stop control whenever a stream is not explicitly stopped."""
+    """Show Stop only for a live worker; show Retry for dead/error workers."""
     old_status = "  const activeStatus = item => item && !['STOPPED','ERROR'].includes(item.status) && item.pid_alive;\n"
-    new_status = old_status + "  const stoppableStatus = item => item && item.status !== 'STOPPED';\n"
-    if "const stoppableStatus = item =>" not in js:
+    new_status = (old_status +
+        "  const stoppableStatus = item => Boolean(item && item.pid_alive);\n"
+        "  const retryableStatus = item => !stoppableStatus(item) && (!item || ['STOPPED','ERROR','ENDED'].includes(item.status));\n")
+    if "const retryableStatus = item =>" not in js:
         if js.count(old_status) != 1:
-            raise RuntimeError("Expected one activeStatus declaration for manual stop controls.")
+            raise RuntimeError("Expected one activeStatus declaration for per-stream Stop/Retry controls.")
         js = js.replace(old_status, new_status, 1)
 
     old_actions = """    if (active) actions.appendChild(button('Stop', 'danger', 'stop', {streamId:item.stream_id}));
@@ -122,18 +124,18 @@ def patch_manual_stop_controls(js: str) -> str:
 """
     new_actions = """    if (stoppableStatus(item)) actions.appendChild(button('Stop livestream', 'danger', 'stop', {streamId:item.stream_id}));
     if (active && item?.frame_found) actions.appendChild(button(state.expandedFrames.has(item.stream_id) ? 'Hide frame' : 'Show frame', 'secondary', 'frame', {streamId:item.stream_id}));
-    else if (!active) actions.appendChild(button(url ? 'Start' : 'Add URL', 'secondary', url ? 'start' : 'select', {channelId:channel.id, market}));
+    else if (retryableStatus(item)) actions.appendChild(button(url ? (item?.status === 'ERROR' ? 'Retry stream' : 'Start') : 'Add URL', 'secondary', url ? 'start' : 'select', {channelId:channel.id, market}));
 """
     if old_actions in js:
         js = js.replace(old_actions, new_actions, 1)
     elif new_actions not in js:
-        raise RuntimeError("Expected the exact per-channel action block for manual stop controls.")
+        raise RuntimeError("Expected the exact per-channel Start/Stop action block for safe retry controls.")
 
-    if "button('Stop livestream', 'danger', 'stop'" not in js or "api(`/api/multi-streams/instances/${encodeURIComponent(control.dataset.streamId)}/stop`" not in js:
-        raise RuntimeError("Manual stop control is not connected to the per-instance stop API.")
+    if "button('Stop livestream', 'danger', 'stop'" not in js or "Retry stream" not in js or "api(`/api/multi-streams/instances/${encodeURIComponent(control.dataset.streamId)}/stop`" not in js:
+        raise RuntimeError("Per-stream Stop/Retry controls are not connected to the instance stop API.")
     js = js.replace(
         "/* Isolated dashboard controls for up to 50 saved channels and 8 active stream instances. */",
-        "/* Isolated dashboard controls for up to 50 saved channels and 1 active stream instance. */",
+        "/* Isolated dashboard controls for up to 50 saved channels and adaptive concurrent stream instances. */",
         1,
     )
     return js
@@ -336,7 +338,7 @@ async def search_live_endpoint(request: Request):
     if "YouTube current-LIVE search" not in readme:
         readme += '''\n\n## YouTube current-LIVE search\n\nThe Windows dashboard includes four search presets (NIFTY/BANKNIFTY option buying, NIFTY/BANKNIFTY/SENSEX, GOLD/BTCUSD, and FOREX/GOLD/BTCUSD) plus a custom query field. Search uses yt-dlp and displays only results explicitly marked as currently live and public. Save a result to the channel catalogue, then start the one permitted feed. See `docs/YOUTUBE_LIVE_SEARCH.md`.\n'''
 
-    doc = '''# YouTube current-LIVE discovery\n\nThe dashboard provides four searches and a custom query. The backend passes a length-limited query to yt-dlp as one argument; it does not invoke a shell or accept arbitrary URLs as search commands. The endpoint returns only flat-search entries marked `is_live=true` or `live_status=is_live` with public availability.\n\nResults contain the video URL, channel name/home URL, title and discovery timestamp. A result can be saved to the 50-entry catalogue. The backend scheduler runs immediately at startup and every 15 minutes, plus an optional custom query saved from the dashboard. New public live channels are saved automatically. It starts at most one analysis feed total. An auto-managed feed is stopped only after full yt-dlp metadata confirms that it is no longer live; a transient network error remains UNKNOWN and does not stop it. This continues when the browser is closed.\n\nPreset searches:\n\n- `NIFTY BANKNIFTY OPTION BUYING LIVE`\n- `NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE`\n- `GOLD BTCUSD TRADING LIVE`\n- `FOREX GOLD BTCUSD TRADING LIVE`\n\nAny custom search text from the user is accepted up to 160 characters. Searches return at most 10 results. No result means no verified current public livestream was found; the app never substitutes an old recording.\n'''
+    doc = '''# YouTube current-LIVE discovery\n\nThe dashboard provides four searches and a custom query. The backend passes a length-limited query to yt-dlp as one argument; it does not invoke a shell or accept arbitrary URLs as search commands. The endpoint returns only flat-search entries marked `is_live=true` or `live_status=is_live` with public availability.\n\nResults contain the video URL, channel name/home URL, title and discovery timestamp. A result can be saved to the 50-entry catalogue. The backend scheduler runs immediately at startup and every 15 minutes, plus an optional custom query saved from the dashboard. New public live channels are saved automatically. It fills every hardware-adaptive analysis slot (two by default on the target i3-7100 / 8 GB PC). An auto-managed feed is stopped only after full yt-dlp metadata confirms that it is no longer live; a transient network error remains UNKNOWN and does not stop it. This continues when the browser is closed.\n\nPreset searches:\n\n- `NIFTY BANKNIFTY OPTION BUYING LIVE`\n- `NIFTY BANKNIFTY SENSEX OPTION BUYING LIVE`\n- `GOLD BTCUSD TRADING LIVE`\n- `FOREX GOLD BTCUSD TRADING LIVE`\n\nAny custom search text from the user is accepted up to 160 characters. Searches return at most 10 results. No result means no verified current public livestream was found; the app never substitutes an old recording.\n'''
 
     test = r'''import asyncio
 import json

@@ -1,0 +1,35 @@
+QUANT PILOT — FINAL SOURCE PACKAGE
+==================================
+
+INSTALL
+1. Extract this ZIP to a new folder on the Windows PC.
+2. Run INSTALL_QUANT_PILOT.bat once.
+3. After installation, run START_QUANT_PILOT.bat and open http://127.0.0.1:8000.
+4. Follow README_WINDOWS_SETUP.txt and BROKER_REQUIREMENTS.md for local broker setup.
+
+LIVESTREAM DISCOVERY
+- Four configured YouTube search queries plus your custom query run every 15 minutes.
+- For each query, QUANT PILOT checks current public livestreams and prefers up to five with at least 500 concurrent live viewers, sorted by current viewers.
+- If no current-live result reaches 500, it selects the five most popular live results using concurrent viewers when known, then total views, then the original YouTube search position. Lifetime views do not count as current viewers.
+- Auto-discovery rechecks each selected video; unclear network/live status is not treated as proof that a broadcast ended.
+
+CAPTURE / AI LIMIT
+- Hard ceiling: 10 capture feeds total, maximum 5 NSE_OPTIONS + 5 MT5.
+- The live resource monitor may lower the number of new feed starts when available RAM is low or CPU is busy.
+- All feeds share one local Qwen vision lane and one Faster-Whisper speech lane. Visual reviews are staggered; ten simultaneous real-time AI analysts are not promised on this two-core / 8 GB computer.
+- Only verified 480p–720p source video is accepted. Sub-480p and unknown-resolution streams are rejected, not upscaled.
+
+VALIDATION COMPLETED IN BUILD CONTAINER
+- 275 Python unit tests passed.
+- Python compilation passed.
+- Browser JavaScript syntax checks passed.
+- scripts/validate_source.sh passed.
+
+NOT CLAIMED / NOT TESTED HERE
+- Installation or long-duration 10-feed benchmark on the target Windows 10 build 14393 PC.
+- MetaEditor compilation / IC Markets terminal test.
+- Login, order acceptance or fills on actual broker accounts. Unit tests use fake broker and terminal adapters. Test with DEMO first and verify fills/protective orders at the broker/terminal.
+- Compiled Android APK binary. Android monitor source and its GitHub Actions build workflow are included.
+- GitHub main-branch push of this exact release snapshot.
+
+No credentials, .env, local database, runtime channel settings, bridge secrets or local model cache are included in this ZIP. Create backend/.env from backend/.env.example and enter credentials only on the PC.

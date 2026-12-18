@@ -28,7 +28,7 @@ VISION_MODEL = os.getenv("QP_VISION_MODEL", "qwen3-vl-2b").strip()
 WHISPER_MODEL_NAME = os.getenv("QP_WHISPER_MODEL", "base").strip()
 WHISPER_DEVICE = os.getenv("QP_WHISPER_DEVICE", "cpu").strip().lower()
 WHISPER_COMPUTE = os.getenv("QP_WHISPER_COMPUTE_TYPE", "int8").strip().lower()
-QUEUE_WAIT_SECONDS = max(0.1, min(30.0, float(os.getenv("QP_LOCAL_QUEUE_WAIT_SECONDS", "4"))))
+QUEUE_WAIT_SECONDS = max(0.1, min(45.0, float(os.getenv("QP_LOCAL_QUEUE_WAIT_SECONDS", "20"))))
 VISION_TIMEOUT_SECONDS = max(10.0, min(300.0, float(os.getenv("QP_LOCAL_VISION_TIMEOUT_SECONDS", "180"))))
 MAX_AUDIO_BYTES = 30 * 16_000 * 2  # 30 seconds, mono PCM16 at 16 kHz.
 
@@ -39,6 +39,8 @@ _whisper_inference_lock = threading.Lock()
 _whisper_model: Any = None
 _whisper_error = ""
 _counters_lock = threading.Lock()
+_vision_metrics_lock = threading.Lock()
+_vision_metrics = {"samples": 0, "last_processing_seconds": 0.0, "average_processing_seconds": 0.0}
 _counters = {
     "vision_requests": 0,
     "vision_dropped_busy": 0,
@@ -72,6 +74,21 @@ def _counter(name: str, amount: int = 1) -> None:
 def _counters_snapshot() -> dict[str, int]:
     with _counters_lock:
         return dict(_counters)
+
+
+def _record_vision_duration(seconds: float) -> None:
+    duration = max(0.0, min(600.0, float(seconds)))
+    with _vision_metrics_lock:
+        previous = float(_vision_metrics.get("average_processing_seconds") or 0.0)
+        samples = int(_vision_metrics.get("samples") or 0)
+        _vision_metrics["last_processing_seconds"] = round(duration, 2)
+        _vision_metrics["average_processing_seconds"] = round(duration if not samples else previous * 0.7 + duration * 0.3, 2)
+        _vision_metrics["samples"] = min(1_000_000, samples + 1)
+
+
+def _vision_metrics_snapshot() -> dict[str, float | int]:
+    with _vision_metrics_lock:
+        return dict(_vision_metrics)
 
 
 def decode_image_data_url(value: str | None) -> tuple[str, str] | None:
@@ -125,6 +142,7 @@ async def ollama_chat_json(
 
     await _acquire(_vision_semaphore, "vision_dropped_busy")
     _counter("vision_requests")
+    vision_started = time.monotonic()
     try:
         content: list[dict[str, Any]] = [{
             "type": "text",
@@ -162,6 +180,7 @@ async def ollama_chat_json(
             raise LocalAIUnavailable("llama.cpp returned an empty vision response.")
         return output.strip()
     finally:
+        _record_vision_duration(time.monotonic() - vision_started)
         _vision_semaphore.release()
 
 
@@ -302,6 +321,7 @@ async def status() -> dict[str, Any]:
         "vision_parallelism": 1,
         "transcription_parallelism": 1,
         "counters": _counters_snapshot(),
+        "vision_metrics": _vision_metrics_snapshot(),
         "ollama_error": endpoint_error,
         "local_runtime": "llama.cpp",
     }

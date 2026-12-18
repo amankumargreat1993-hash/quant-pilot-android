@@ -13,7 +13,7 @@ The installer overlays this tested release onto a clean Git clone while preservi
 AUTOMATIC OPERATION
 -------------------
 - One global DEMO/LIVE selector and broker selector; no per-trade manual approval queue.
-- YouTube search presets and saved custom query repeat every 15 minutes; active exact video is checked every 60 seconds.
+- YouTube search presets and saved custom query repeat every 15 minutes. Prefer up to five public live streams with 500+ concurrent viewers; only when none qualify, use the top five live results by popularity. Active exact video is checked every 60 seconds.
 - Every feed has an independent Start/Stop control; manual Stop suppresses that exact video from immediate re-follow.
 - Video frames are reviewed first. The system adapts to charts, zones, annotations, trade cards, order tables and current spreadsheet rows. Entry/SL/TP values need literal evidence in recent frames.
 - Presenter Hindi/English/Hinglish audio is independently transcribed and checked against that exact broadcast and the visual trade before entries or lifecycle actions are routed.
@@ -28,7 +28,7 @@ The system confirms fills before recording an open position, verifies protective
 
 PERFORMANCE / 24x7
 ------------------
-The i3-7100 / 8 GB PC is configured for one active full-analysis feed globally and up to 50 saved channels. Local models: Qwen3-VL 2B Q4, Q8 projector, Faster-Whisper base int8, llama.cpp CPU-only, one model slot, 720p decode and bounded queues. 50 concurrent AI streams are not supported by this hardware. The watchdog restarts project services only while Windows is awake, online and signed in; it cannot operate through sleep/power/network failure.
+The i3-7100 / 8 GB PC has a capture ceiling of 10 feeds total (5 NSE + 5 MT5), subject to live CPU/RAM admission, with shared model inference and up to 50 saved channels. Local models: Qwen3-VL 2B Q4, Q8 projector, Faster-Whisper base int8, llama.cpp CPU-only, one shared model lane, 480p–720p decode and bounded queues. Ten simultaneous real-time AI analyses are not promised. The watchdog restarts project services only while Windows is awake, online and signed in; it cannot operate through sleep/power/network failure.
 
 IC MARKETS MT5 EA SETUP
 -----------------------

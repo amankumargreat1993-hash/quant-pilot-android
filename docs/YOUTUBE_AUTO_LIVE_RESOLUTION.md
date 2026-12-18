@@ -8,7 +8,7 @@ Only a currently active public broadcast is accepted for channel inputs. Schedul
 
 Channel resolution is not trade authorization; normal market/source matching, presenter command validation, quote freshness and Demo-only execution gates still apply.
 
-Hardware note: this Windows i3-7100 / 8 GB profile supports a 50-entry saved channel catalogue, but only 1 active feed worker maximum total. Channel-count capacity is not concurrent AI throughput.
+Hardware note: this Windows i3-7100 / 8 GB profile supports 50 saved channel definitions and a hard ceiling of 10 capture feeds total (maximum five NSE_OPTIONS and five MT5), subject to runtime CPU/RAM headroom. Feeds share one Qwen and one Whisper lane, so ten-feed capture is not ten simultaneous real-time AI analyses. Streams below verified 480p are rejected.
 
 
 ## Live search from the dashboard

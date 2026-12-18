@@ -30,8 +30,9 @@ class InstallerFileGenerationTests(unittest.TestCase):
             result = PATCHER.patch_env_example(env)
             self.assertEqual(result.count("QP_MAX_ACTIVE_STREAMS="), 1)
             self.assertEqual(result.count("QP_MULTI_REVIEW_SECONDS="), 1)
-            self.assertIn("QP_MAX_ACTIVE_STREAMS=1", result)
-            self.assertIn("QP_MULTI_REVIEW_SECONDS=30", result)
+            self.assertIn("QP_MAX_ACTIVE_STREAMS=10", result)
+            self.assertIn("QP_MULTI_REVIEW_SECONDS=12", result)
+            self.assertIn("QP_MULTI_MAX_SIDE=854", result)
             self.assertIn("QP_WHISPER_CPU_THREADS=1", result)
             self.assertIn("OLD_SETTING=yes", result)
 

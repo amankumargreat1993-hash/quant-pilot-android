@@ -1,20 +1,32 @@
-# QUANT PILOT validation report
+# QUANT PILOT — RELEASE VALIDATION REPORT
 
-This report is generated with the current package. The complete Python suite, Python compilation, JavaScript syntax checks and ZIP integrity are run against the exact snapshot before release. See `PACKAGE_VALIDATION_REPORT.txt` for the measured counts and archive checksum.
+**Release target:** Windows 10 x64 build 14393 · Intel Core i3-7100 · 8 GB RAM · Owner: Aman Kumar
 
-Unit tests use fixture frames/audio and fake broker/terminal adapters. They cover automatic DEMO/LIVE mode selection, visual field citations, audio/video alignment, duplicate prevention, order-tag recovery, partial fills, protective-stop recovery, trailing and partial/full exits, MT5 ticket lifecycle and YouTube scheduler behavior.
+## Build-container checks
 
-The tests do not authenticate actual broker accounts, send real exchange orders, prove a fill, compile MQL5 in MetaEditor, install on Windows 10 build 14393, measure PC inference speed or prove 24/7 service stability. Those target-environment checks remain required before unattended deployment.
+- Python unit tests: **275 passed**.
+- Python compilation: **passed** (`backend/*.py`, `tests/*.py`).
+- Browser JavaScript syntax: **passed** (`backend/static/*.js`).
+- Source contract validation: **passed** (`scripts/validate_source.sh`).
+- The regression suite includes YouTube popularity threshold/fallback rules, 10-feed ceiling with 5-per-market quota, versioned settings migration, minimum 480p resolution selection, shared inference scheduling, broker lifecycle state transitions and Windows installer handling.
 
-Ad breaks are detected and force WAIT; the YouTube player API has no supported skip-ad command. Android source/build workflow is provided, not a compiled APK.
+## Current implementation
 
-The Windows installer runs the unittest suite via Start-Process with separate stdout/stderr redirection. This avoids PowerShell 5.1 promoting normal unittest progress written to stderr into NativeCommandError. The native process ExitCode is authoritative, and both streams are saved to the installer log folder.
+- 50 saved channel definitions; hard software ceiling of 10 capture feeds total, maximum five NSE_OPTIONS and five MT5. Live RAM/CPU admission can reduce new starts.
+- YouTube search runs four configured queries plus an optional custom query every 15 minutes. It inspects up to 30 search entries, returns up to five qualifying public current-live streams with at least 500 **concurrent** viewers, and ranks by live viewers. Only when no current-live result reaches 500 does it fall back to the five most popular current-live results, ordered by current viewers when available, lifetime views, then YouTube search rank. Lifetime views are never counted as live viewers.
+- Exact active-video live state is rechecked every 60 seconds; unknown network/metadata states do not prove that a stream ended.
+- Stream ingest requires a verified 480p–720p video track and refuses below-480p or unknown-resolution streams. Keyframe sampling and bounded queues reduce work.
+- All capture sessions share a single-flight local Qwen visual lane and Faster-Whisper speech lane. AI reviews are staggered and adapt to model latency/host pressure. Ten simultaneous real-time AI analysts are **not** claimed on the i3/8 GB PC.
+- Video/chart evidence is primary; Hindi/English/Hinglish audio and visible trade logs are independent cross-checks. Stale, ambiguous, unrelated or contradictory evidence fails closed.
+- The code includes automatic DEMO/LIVE routing paths for Zerodha, Angel One and IC Markets MT5, with broker/order-state reconciliation, protective-stop, partial/full exit and trailing logic. The test suite uses fake broker/terminal adapters and fixture data.
+- The dashboard includes per-feed Start/Stop, auto-discovery status, trade journal and confirmed-fill DEMO/REAL sounds. Android remote-monitor source and an APK workflow are included; a compiled APK is not included.
 
+## Not verified in this build environment
 
-Database migration backup privacy is platform-specific: POSIX uses chmod 0600; Windows removes inherited NTFS ACLs and grants the current account, LocalSystem and local Administrators. The installer stops schema migration if ACL creation or verification fails. Windows ACL commands are covered by a mocked regression test; actual NTFS behavior must still be exercised on Windows.
+- Installation/execution on the user's Windows 10 build 14393 machine or a sustained 10-feed performance/latency benchmark. The 10 is a hard software ceiling, not a guarantee that the PC's available RAM/CPU will admit ten simultaneous workers.
+- MetaEditor compilation or runtime behavior of the MQL5 EA on an IC Markets terminal.
+- Login, order acceptance, fills, protective orders or position modifications on the user's real Zerodha, Angel One or IC Markets accounts. Unit tests do not prove broker acceptance or profitability.
+- A prebuilt Android APK binary.
+- GitHub push of this exact release snapshot.
 
-## Windows installer Git whitespace validation
-- Changed-source normalizer converts Markdown hard-break spaces to `<br>`, trims code whitespace, and excludes private/runtime files.
-- Python source LF is pinned via `.gitattributes`.
-
-Windows start launcher parser fix: `scripts/start_windows.ps1` is now a pure PowerShell script; the installer and start/stop batch launchers remain separate `.bat` files. Regression tests compare the packaged PowerShell script with its generator template.
+Before unattended or REAL operation, install on the target PC, verify local model throughput and memory headroom, compile/attach the MT5 EA, and test each broker in DEMO. Confirm fills and protective orders in the broker/terminal itself. The watchdog runs only while Windows remains powered, awake, signed in and online.
