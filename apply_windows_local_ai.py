@@ -968,9 +968,29 @@ $env:QP_WHISPER_CPU_THREADS = "1"
 $env:QUANT_PILOT_API_BASE = "http://127.0.0.1:8000"
 $env:QP_LOCAL_RUNTIME = "llama.cpp"
 $existingListener = @(Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue)
+$reuseExistingBackend = $false
 if ($existingListener.Count -gt 0) {
-    $owners = ($existingListener | Select-Object -ExpandProperty OwningProcess -Unique) -join ", "
-    throw "Port 8000 is already in use by PID(s) $owners. Check scripts\stop_windows.ps1; unrelated processes will not be killed."
+    # A login watchdog or a previous manual start may already own the backend.
+    # Reuse it only when its health response identifies this QUANT PILOT build.
+    $existingHealth = $null
+    try { $existingHealth = Invoke-RestMethod "http://127.0.0.1:8000/api/health" -TimeoutSec 4 } catch {}
+    if ($existingHealth -and $existingHealth.ok -eq $true -and
+        ([string]$existingHealth.version -like "6.0.0-auto-execution*") -and
+        $existingHealth.manual_trade_approval_required -eq $false) {
+        $reuseExistingBackend = $true
+        $owners = ($existingListener | Select-Object -ExpandProperty OwningProcess -Unique) -join ", "
+        Write-Host "QUANT PILOT is already running on port 8000 (PID $owners). Reusing the existing backend; no duplicate server will be started."
+    } else {
+        $ownerIds = @($existingListener | Select-Object -ExpandProperty OwningProcess -Unique)
+        $ownerDetails = @()
+        foreach ($ownerId in $ownerIds) {
+            $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $ownerId" -ErrorAction SilentlyContinue
+            if ($processInfo) { $ownerDetails += "PID $ownerId ($($processInfo.Name)): $($processInfo.CommandLine)" }
+        }
+        $owners = $ownerIds -join ", "
+        $details = if ($ownerDetails.Count) { $ownerDetails -join [Environment]::NewLine } else { "Process details unavailable." }
+        throw "Port 8000 is occupied by a service that did not identify itself as this QUANT PILOT build. PID(s): $owners. $details No process was terminated; stop only the identified application if you intend to free the port."
+    }
 }
 $visionReady = $false
 try { Invoke-RestMethod "http://127.0.0.1:8080/v1/models" -TimeoutSec 3 | Out-Null; $visionReady = $true } catch {}
@@ -981,6 +1001,11 @@ if (-not $visionReady) {
     do { Start-Sleep -Seconds 3; try { Invoke-RestMethod "http://127.0.0.1:8080/v1/models" -TimeoutSec 3 | Out-Null; $visionReady = $true } catch {} } while (-not $visionReady -and (Get-Date) -lt $deadline)
 }
 if (-not $visionReady) { throw "Local llama.cpp vision model is not ready. Check memory and model files; do not trade on stale AI output." }
+if ($reuseExistingBackend) {
+    Write-Host "QUANT PILOT backend and local vision service are already running. Dashboard: http://127.0.0.1:8000"
+    try { Start-Process -FilePath "http://127.0.0.1:8000" } catch { Write-Warning "Could not open the browser automatically: $($_.Exception.Message)" }
+    return
+}
 Push-Location $Backend
 try { & $Python -m uvicorn main:app --app-dir "$Backend" --host 127.0.0.1 --port 8000 --log-level info }
 finally { Pop-Location }

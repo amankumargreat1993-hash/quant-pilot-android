@@ -62,6 +62,28 @@ class InstallerFileGenerationTests(unittest.TestCase):
             self.assertEqual(generated, PATCHER.START_WINDOWS)
             self.assertNotIn('@echo off', generated.lower())
 
+    def test_start_launcher_reuses_an_existing_quant_pilot_backend(self):
+        source = PATCHER.START_WINDOWS
+        self.assertIn('http://127.0.0.1:8000/api/health', source)
+        self.assertIn('6.0.0-auto-execution*', source)
+        self.assertIn('manual_trade_approval_required', source)
+        self.assertIn('$reuseExistingBackend = $true', source)
+        self.assertIn('QUANT PILOT is already running on port 8000', source)
+        self.assertIn('Start-Process -FilePath "http://127.0.0.1:8000"', source)
+        self.assertIn('if ($reuseExistingBackend)', source)
+        self.assertTrue(source.index('$existingListener =') < source.index('http://127.0.0.1:8000/api/health'))
+        self.assertNotIn('taskkill.exe', source.lower())
+        self.assertNotIn('Stop-Process', source)
+        shipped = (PACKAGE / 'scripts' / 'start_windows.ps1').read_text(encoding='utf-8')
+        self.assertEqual(shipped, source)
+
+    def test_start_launcher_refuses_unknown_port_owner_without_terminating_it(self):
+        source = PATCHER.START_WINDOWS
+        self.assertIn('did not identify itself as this QUANT PILOT build', source)
+        self.assertIn('Get-CimInstance Win32_Process', source)
+        self.assertIn('No process was terminated', source)
+        self.assertIn('Local llama.cpp vision model is not ready', source)
+
     def test_watchdog_restarts_only_project_processes_and_stop_scopes_llama_path(self):
         watchdog = (PACKAGE / "scripts" / "watchdog_windows.ps1").read_text(encoding="utf-8")
         stopper = (PACKAGE / "scripts" / "stop_windows.ps1").read_text(encoding="utf-8")

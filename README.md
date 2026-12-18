@@ -78,3 +78,6 @@ Windows installer diagnostics: Python model downloads and unittest runs are laun
 ## Database migration backup privacy
 
 Before schema migration the backend makes and verifies a SQLite backup. POSIX systems use mode 0600. Windows uses `icacls` to remove inherited permissions and grant access only to the current Windows account, LocalSystem and local Administrators. If permission hardening or verification fails, migration stops rather than continuing with an exposed backup. Windows ACL command behavior is covered by a regression test; actual NTFS ACL application should be confirmed on the target PC.
+### Windows repeat-start behavior
+
+`START_QUANT_PILOT.bat` and `scripts/start_windows.ps1` are idempotent: when port 8000 already serves this QUANT PILOT build, they reuse it, verify/start the local Qwen service, and open the dashboard instead of attempting a second Uvicorn process. An unrelated listener is identified with PID/process details and is never terminated automatically.

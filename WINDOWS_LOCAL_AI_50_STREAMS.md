@@ -26,3 +26,6 @@ The four preset search expressions are `NIFTY BANKNIFTY OPTION BUYING LIVE`, `NI
 ## Dashboard
 
 The dashboard displays livestream/channel identity, active state, video/audio freshness, visual layout classification, cited frame and observed value for Entry/SL/TP/direction, independent audio transcript and sync result, execution mode/broker, all trade orders/tickets, confirmed quantity/fills, SL/TP/trailing history, partial/full exits, recovery state and P&L. A stop control is shown for streams even when the worker is STARTING or has stale PID metadata.
+### Windows repeat-start behavior
+
+`START_QUANT_PILOT.bat` and `scripts/start_windows.ps1` are idempotent: when port 8000 already serves this QUANT PILOT build, they reuse it, verify/start the local Qwen service, and open the dashboard instead of attempting a second Uvicorn process. An unrelated listener is identified with PID/process details and is never terminated automatically.
