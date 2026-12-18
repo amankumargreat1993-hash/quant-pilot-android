@@ -984,16 +984,7 @@ if (-not $visionReady) { throw "Local llama.cpp vision model is not ready. Check
 Push-Location $Backend
 try { & $Python -m uvicorn main:app --app-dir "$Backend" --host 127.0.0.1 --port 8000 --log-level info }
 finally { Pop-Location }
-''' r"""@echo off
-setlocal
-cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0INSTALL_QUANT_PILOT_WINDOWS.ps1"
-set "QP_EXIT=%ERRORLEVEL%"
-echo.
-if not "%QP_EXIT%"=="0" echo Setup failed with exit code %QP_EXIT%. Read the error above.
-pause
-exit /b %QP_EXIT%
-"""
+'''
 
 START_BATCH = r"""@echo off
 setlocal

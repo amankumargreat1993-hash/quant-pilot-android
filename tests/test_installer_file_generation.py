@@ -41,6 +41,27 @@ class InstallerFileGenerationTests(unittest.TestCase):
         self.assertIn('QP_WHISPER_CPU_THREADS = "1"', PATCHER.START_WINDOWS)
         self.assertIn('--app-dir "$Backend"', PATCHER.START_WINDOWS)
 
+    def test_start_windows_powershell_script_contains_no_appended_batch_installer(self):
+        # A malformed adjacent raw-string literal once concatenated the
+        # INSTALL_QUANT_PILOT.bat body onto START_WINDOWS, making the .ps1
+        # unparsable at its final lines. Keep launcher languages isolated.
+        self.assertNotIn('@echo off', PATCHER.START_WINDOWS.lower())
+        self.assertNotIn('setlocal', PATCHER.START_WINDOWS.lower())
+        self.assertNotIn('if not "%qp_exit%"', PATCHER.START_WINDOWS.lower())
+        self.assertNotIn('INSTALL_QUANT_PILOT_WINDOWS.ps1', PATCHER.START_WINDOWS)
+        self.assertTrue(PATCHER.START_WINDOWS.rstrip().endswith('finally { Pop-Location }'))
+        self.assertTrue(PATCHER.START_BATCH.lstrip().startswith('@echo off'))
+        shipped = (PACKAGE / 'scripts' / 'start_windows.ps1').read_text(encoding='utf-8')
+        self.assertNotIn('@echo off', shipped.lower())
+        self.assertNotIn('setlocal', shipped.lower())
+        self.assertEqual(shipped, PATCHER.START_WINDOWS)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            PATCHER.write_windows_files(root)
+            generated = (root / 'scripts' / 'start_windows.ps1').read_text(encoding='utf-8')
+            self.assertEqual(generated, PATCHER.START_WINDOWS)
+            self.assertNotIn('@echo off', generated.lower())
+
     def test_watchdog_restarts_only_project_processes_and_stop_scopes_llama_path(self):
         watchdog = (PACKAGE / "scripts" / "watchdog_windows.ps1").read_text(encoding="utf-8")
         stopper = (PACKAGE / "scripts" / "stop_windows.ps1").read_text(encoding="utf-8")

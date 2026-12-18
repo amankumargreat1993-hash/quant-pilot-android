@@ -65,3 +65,5 @@ Python dependencies already satisfy the project requirements, pip is skipped. If
 GGUF files are cached and pass size/header checks, the model downloader is skipped too.
 The channel-catalogue unit test checks only shipped defaults; saved custom channels remain
 preserved and are still merged into the dashboard catalogue.
+
+Windows start launcher parser fix: `scripts/start_windows.ps1` is now a pure PowerShell script; the installer and start/stop batch launchers remain separate `.bat` files. Regression tests compare the packaged PowerShell script with its generator template.

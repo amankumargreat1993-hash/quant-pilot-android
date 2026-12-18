@@ -16,3 +16,5 @@ Database migration backup privacy is platform-specific: POSIX uses chmod 0600; W
 ## Windows installer Git whitespace validation
 - Changed-source normalizer converts Markdown hard-break spaces to `<br>`, trims code whitespace, and excludes private/runtime files.
 - Python source LF is pinned via `.gitattributes`.
+
+Windows start launcher parser fix: `scripts/start_windows.ps1` is now a pure PowerShell script; the installer and start/stop batch launchers remain separate `.bat` files. Regression tests compare the packaged PowerShell script with its generator template.

@@ -7,10 +7,89 @@
     "GOLD BTCUSD TRADING LIVE",
     "FOREX GOLD BTCUSD TRADING LIVE"
   ],
-  "latest_results": [],
-  "last_scan_at": "2026-12-18T02:58:40.236621+00:00",
-  "next_scan_at": "2026-12-18T03:13:40.236621+00:00",
-  "active_auto_stream": null,
+  "latest_results": [
+    {
+      "video_id": "oFzKMaVsZFg",
+      "title": "🔴 LIVE GOLD TRADING | XAUUSD LIVE | BTC LIVE | FOREX LIVE 🚀 | BULLISH BULL MASTER 2026-12-18 08:33",
+      "channel_name": "Bullish Bull Master",
+      "channel_url": "https://www.youtube.com/channel/UCJsIlba0RSbBo7_zBC8b6Ig",
+      "video_url": "https://www.youtube.com/watch?v=oFzKMaVsZFg",
+      "thumbnail": "https://i.ytimg.com/vi/oFzKMaVsZFg/hqdefault.jpg?v=6b2477a0",
+      "live_status": "is_live",
+      "is_live": true,
+      "discovered_at": "2026-12-18T03:03:54.552212+00:00",
+      "market_type": "MT5",
+      "underlying": "NIFTY",
+      "mt5_symbol": "XAUUSD",
+      "search_query": "GOLD BTCUSD TRADING LIVE",
+      "channel_id": "bullish-bull-master-7d46ce",
+      "catalogued": true
+    },
+    {
+      "video_id": "h6tPbHzzldQ",
+      "title": "🔴 Live Gold Trading Today | btc live trading | XAUUSD LIVE | BTC LIVE #goldtrading #xauusdlive 2026-12-18 08:33",
+      "channel_name": "Trader Satyam Tiwari",
+      "channel_url": "https://www.youtube.com/channel/UCy0uLWAIsi31LVQRfM98uGA",
+      "video_url": "https://www.youtube.com/watch?v=h6tPbHzzldQ",
+      "thumbnail": "https://i.ytimg.com/vi/h6tPbHzzldQ/maxresdefault.jpg",
+      "live_status": "is_live",
+      "is_live": true,
+      "discovered_at": "2026-12-18T03:03:54.552212+00:00",
+      "market_type": "MT5",
+      "underlying": "NIFTY",
+      "mt5_symbol": "XAUUSD",
+      "search_query": "GOLD BTCUSD TRADING LIVE",
+      "channel_id": "trader-satyam-tiwari",
+      "catalogued": true
+    },
+    {
+      "video_id": "a_OyLtZ31Zw",
+      "title": "🔴 LIVE GOLD TRADING | FOREX LIVE | BTC LIVE | XAUUSD LIVE 🚀 | BBM 24/7 Live Trading 2026-12-18 08:33",
+      "channel_name": "BBM 247 Live",
+      "channel_url": "https://www.youtube.com/channel/UCMyrbjUur-k-_Jb7E4Rlftg",
+      "video_url": "https://www.youtube.com/watch?v=a_OyLtZ31Zw",
+      "thumbnail": "https://i.ytimg.com/vi/a_OyLtZ31Zw/maxresdefault.jpg",
+      "live_status": "is_live",
+      "is_live": true,
+      "discovered_at": "2026-12-18T03:03:54.552212+00:00",
+      "market_type": "MT5",
+      "underlying": "NIFTY",
+      "mt5_symbol": "XAUUSD",
+      "search_query": "GOLD BTCUSD TRADING LIVE",
+      "channel_id": "bbm-247-live",
+      "catalogued": true
+    },
+    {
+      "video_id": "3H4IVQejlDE",
+      "title": "🔴 XAU/USD Real-Time 1 Minute Chart (Educational) - Live GOLD Market Data 24/7 2026-12-18 08:33",
+      "channel_name": "Daily Trading Tips",
+      "channel_url": "https://www.youtube.com/channel/UCVQSB-SZUy3QakBMnemPOAA",
+      "video_url": "https://www.youtube.com/watch?v=3H4IVQejlDE",
+      "thumbnail": "https://i.ytimg.com/vi/3H4IVQejlDE/maxresdefault.jpg",
+      "live_status": "is_live",
+      "is_live": true,
+      "discovered_at": "2026-12-18T03:03:54.552212+00:00",
+      "market_type": "MT5",
+      "underlying": "NIFTY",
+      "mt5_symbol": "XAUUSD",
+      "search_query": "GOLD BTCUSD TRADING LIVE",
+      "channel_id": "daily-trading-tips-59dc2a",
+      "catalogued": true
+    }
+  ],
+  "last_scan_at": "2026-12-18T03:04:54.621078+00:00",
+  "next_scan_at": "2026-12-18T03:19:54.621078+00:00",
+  "active_auto_stream": {
+    "stream_id": "trader-satyam-tiwari-mt5",
+    "channel_name": "Trader Satyam Tiwari",
+    "video_title": "🔴 Live Gold Trading Today | btc live trading | XAUUSD LIVE | BTC LIVE #goldtrading #xauusdlive 2026-12-18 08:33",
+    "market_type": "MT5",
+    "underlying": "NIFTY",
+    "mt5_symbol": "XAUUSD",
+    "query": "GOLD BTCUSD TRADING LIVE",
+    "status": "STARTING",
+    "started_at": "2026-12-18T03:11:26.969994+00:00"
+  },
   "suppressed_video_ids": [],
   "last_scan_errors": [
     {
@@ -22,17 +101,21 @@
       "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
     },
     {
-      "query": "GOLD BTCUSD TRADING LIVE",
-      "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
-    },
-    {
       "query": "FOREX GOLD BTCUSD TRADING LIVE",
       "error": "RuntimeError: YouTube live search timed out. Check your connection and retry."
     }
   ],
   "custom_query": "",
-  "last_scan_started_at": "2026-12-18T02:54:39.962812+00:00",
-  "last_scan_status": "ERROR",
-  "query_results_count": 0,
-  "active_limit": 1
+  "last_scan_started_at": "2026-12-18T03:01:02.794512+00:00",
+  "last_scan_status": "PARTIAL",
+  "query_results_count": 4,
+  "active_limit": 1,
+  "ended_streams": [
+    {
+      "stream_id": "bullish-bull-master-7d46ce-mt5",
+      "channel_name": "Bullish Bull Master",
+      "ended_at": "2026-12-18T03:06:43.846418+00:00",
+      "reason": "YouTube metadata confirmed that the current public livestream has ended or is no longer available."
+    }
+  ]
 }

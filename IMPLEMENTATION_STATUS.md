@@ -42,3 +42,9 @@ Sound note: browser autoplay policies require the dashboard to be open and one u
 - Existing Qwen GGUF files are checked for minimum size and `GGUF` magic. When both cached model files pass, the Hugging Face API/download step is skipped.
 - Faster-Whisper, dependency and Hugging Face checks use redirected child-process output so warnings do not become terminating PowerShell errors.
 - The complete source suite passes 233 tests in the build container. Windows PowerShell execution and actual on-device model loading remain unverified here.
+
+## Windows launcher parser fix — 2026-12-18
+
+Removed an accidental adjacent-string concatenation that appended the `INSTALL_QUANT_PILOT.bat` body to `scripts/start_windows.ps1`. Added a regression test ensuring PowerShell and batch launchers remain separate.
+
+Windows start launcher parser fix: `scripts/start_windows.ps1` is now a pure PowerShell script; the installer and start/stop batch launchers remain separate `.bat` files. Regression tests compare the packaged PowerShell script with its generator template.
